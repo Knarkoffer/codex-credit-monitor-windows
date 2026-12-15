@@ -76,6 +76,20 @@ class GraphWindowTests(TestCase):
         for actual, value in zip(lines[0].args, expected):
             self.assertAlmostEqual(actual, value)
 
+    def test_history_uses_each_readings_own_credit_limit(self):
+        self.graph.observations = [
+            replace(observation(self.start, "2300"), limit=Decimal(10000)),
+            replace(
+                observation(self.start + timedelta(days=3), "100"), limit=Decimal(400)
+            ),
+        ]
+
+        UsageGraph.draw(self.graph)
+
+        (line,) = self.usage_lines()
+        self.assertAlmostEqual(line.args[1], 42 + 224 * (1 - 0.23))
+        self.assertAlmostEqual(line.args[3], 42 + 224 * (1 - 0.25))
+
     def test_history_is_solid_from_period_start_including_long_gaps(self):
         self.graph.observations = [
             observation(self.start + timedelta(hours=12), "10"),

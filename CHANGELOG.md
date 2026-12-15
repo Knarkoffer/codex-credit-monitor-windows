@@ -3,6 +3,15 @@
 Entries use the date of the application version change. Version history before
 0.2.0 was reconstructed from repository history without rewriting Git history.
 
+## 1.0.1 - 2026-12-15
+
+Added by: Knarkoffer
+
+### Fixed
+
+- Plot historical usage against the credit limit recorded with each reading
+  so allocation changes no longer distort earlier percentages.
+
 ## 1.0.0 - 2026-11-16
 
 Added by: Knarkoffer
