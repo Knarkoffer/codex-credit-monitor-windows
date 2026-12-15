@@ -1,6 +1,8 @@
 import base64
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -117,6 +119,71 @@ class UsageDecoderTests(TestCase):
         result = decode_usage(json.dumps(payload).encode(), self.now, credentials)
         self.assertEqual(result.metric, UsageMetric.CREDITS)
         self.assertEqual(result.used, 8000)
+
+    def test_plan_selects_native_amounts_or_percentages_after_switching_accounts(self):
+        payload = {
+            "rate_limit": {
+                "secondary_window": {
+                    "used_percent": 18,
+                    "limit_window_seconds": 604800,
+                    "reset_at": 1736294400,
+                }
+            },
+            "individual_limit": {
+                "limit": "400",
+                "used": "12.3456",
+                "reset_at": 1738368000,
+            },
+        }
+        cases = (
+            ("ENT26", "plus", UsageMetric.USD),
+            (None, "ent26", UsageMetric.USD),
+            ("business", "ent26", UsageMetric.PLAN_USAGE),
+            ("enterprise", "ent26", UsageMetric.CREDITS),
+            ("enterprise_cbp_usage_based", "ent26", UsageMetric.CREDITS),
+            ("plus", "ent26", UsageMetric.PLAN_USAGE),
+            ("pro", "ent26", UsageMetric.PLAN_USAGE),
+            ("prolite", "ent26", UsageMetric.PLAN_USAGE),
+            ("promax", "ent26", UsageMetric.PLAN_USAGE),
+        )
+        for plan, hint, metric in cases:
+            with self.subTest(plan=plan, hint=hint):
+                result = decode_usage(
+                    json.dumps({**payload, "planType": plan}).encode(),
+                    self.now,
+                    replace(self.credentials, plan_type=hint),
+                )
+                self.assertEqual(result.metric, metric)
+                expected = (
+                    (18, 100)
+                    if metric is UsageMetric.PLAN_USAGE
+                    else (Decimal("12.3456"), 400)
+                )
+                self.assertEqual((result.used, result.limit), expected)
+
+    def test_explicit_limit_unit_takes_precedence_over_plan_hint(self):
+        for hint, field, unit, expected in (
+            ("enterprise", "currency", "USD", UsageMetric.USD),
+            ("ent26", "unit", "credits", UsageMetric.CREDITS),
+        ):
+            with self.subTest(hint=hint):
+                limit = {"limit": 400, "used": 25, "reset_at": 1738368000, field: unit}
+                result = decode_usage(
+                    json.dumps({"individual_limit": limit}).encode(),
+                    self.now,
+                    replace(self.credentials, plan_type=hint),
+                )
+                self.assertEqual(result.metric, expected)
+
+    def test_ent26_with_only_a_rate_window_still_shows_percentages(self):
+        window = {
+            "used_percent": 12,
+            "limit_window_seconds": 3600,
+            "reset_at": 1735693200,
+        }
+        payload = {"plan_type": "ent26", "rate_limit": {"primary_window": window}}
+        result = decode_usage(json.dumps(payload).encode(), self.now, self.credentials)
+        self.assertEqual(result.metric, UsageMetric.PLAN_USAGE)
 
     def test_reads_plan_type_from_the_id_token(self):
         access_token = _token(

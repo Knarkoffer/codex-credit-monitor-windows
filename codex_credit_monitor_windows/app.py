@@ -137,9 +137,11 @@ def _forecast_message(
     timezone_name: str,
     at: datetime,
 ) -> str:
-    allowance = (
-        "plan allowance" if observation.metric is UsageMetric.PLAN_USAGE else "credits"
-    )
+    allowance = {
+        UsageMetric.PLAN_USAGE: "plan allowance",
+        UsageMetric.USD: "budget",
+        UsageMetric.CREDITS: "credits",
+    }[observation.metric]
     if forecast.state is ForecastState.RUNS_OUT:
         assert forecast.exhaustion_at is not None
         if forecast.exhaustion_at <= at:
@@ -290,8 +292,8 @@ class MonitorApplication:
             for key in ("spent", "left", "working", "pace", "reset", "updated")
         }
         self.labels = {
-            "spent": tk.StringVar(value="Credits spent"),
-            "left": tk.StringVar(value="Credits left"),
+            "spent": tk.StringVar(value="Usage"),
+            "left": tk.StringVar(value="Remaining"),
             "working": tk.StringVar(),
         }
         self.status = tk.StringVar(value="Usage unavailable")
@@ -600,6 +602,10 @@ class MonitorApplication:
         )
         evaluation = self._current_evaluation()
         if self.result is None or evaluation is None:
+            self.labels["spent"].set("Usage")
+            self.labels["left"].set("Remaining")
+            for value in self.values.values():
+                value.set("—")
             self.window_selector.grid_remove()
             self.status.set(
                 "Refreshing…  ⏳" if self.refreshing else "Usage unavailable"
@@ -649,13 +655,15 @@ class MonitorApplication:
             self.values["spent"].set(f"{_decimal(spent)}% used")
             self.values["left"].set(f"{_decimal(evaluation.actual_remaining_percent)}%")
         else:
-            self.labels["spent"].set("Credits spent")
-            self.labels["left"].set("Credits left")
+            usd = observation.metric is UsageMetric.USD
+            amount = _usd if usd else _decimal
+            self.labels["spent"].set("Budget used (USD)" if usd else "Credits spent")
+            self.labels["left"].set("Budget left (USD)" if usd else "Credits left")
             self.values["spent"].set(
-                f"{_decimal(observation.used)} of {_decimal(observation.limit)} ({_decimal(spent)}%)"
+                f"{amount(observation.used)} of {amount(observation.limit)} ({_decimal(spent)}%)"
             )
             self.values["left"].set(
-                f"{_decimal(observation.limit - observation.used)} ({_decimal(evaluation.actual_remaining_percent)}%)"
+                f"{amount(observation.limit - observation.used)} ({_decimal(evaluation.actual_remaining_percent)}%)"
             )
         self.values["working"].set(
             f"{_decimal(Decimal(100) - remaining_time)}% passed"
@@ -712,11 +720,17 @@ class MonitorApplication:
         self.window_labels = {}
         for window in self.store.windows(self.result.observation.account_key):
             prefix = "Current · " if window.id == self.result.window.id else ""
+            unit = {
+                UsageMetric.PLAN_USAGE: "Plan usage",
+                UsageMetric.USD: "USD",
+                UsageMetric.CREDITS: "Credits",
+            }[window.metric]
             label = (
                 prefix
                 + _format_in_timezone(window.start, window.timezone_name, "%d %b %Y")
                 + " – "
                 + _format_in_timezone(window.end, window.timezone_name, "%d %b %Y")
+                + f" · {unit}"
             )
             choices.append(label)
             self.window_labels[label] = window.id
@@ -987,7 +1001,7 @@ class MonitorApplication:
     def _notify_critical(self) -> None:
         if os.name != "nt":
             return
-        script = "Add-Type -AssemblyName System.Windows.Forms; $n=New-Object System.Windows.Forms.NotifyIcon; $n.Icon=[System.Drawing.SystemIcons]::Warning; $n.Visible=$true; $n.ShowBalloonTip(10000,'Codex Credit Monitor','Codex spending is critically ahead.',[System.Windows.Forms.ToolTipIcon]::Warning); Start-Sleep -Seconds 11; $n.Dispose()"
+        script = "Add-Type -AssemblyName System.Windows.Forms; $n=New-Object System.Windows.Forms.NotifyIcon; $n.Icon=[System.Drawing.SystemIcons]::Warning; $n.Visible=$true; $n.ShowBalloonTip(10000,'Codex Credit Monitor','Codex usage is critically ahead.',[System.Windows.Forms.ToolTipIcon]::Warning); Start-Sleep -Seconds 11; $n.Dispose()"
         try:
             subprocess.Popen(
                 [
@@ -1030,6 +1044,11 @@ def _timezone_name(configured: str | None) -> str:
         "Eastern Standard Time": "America/New_York",
         "Pacific Standard Time": "America/Los_Angeles",
     }.get(name, "UTC")
+
+
+def _usd(value: Decimal) -> str:
+    rounded = round(value, 2)
+    return f"{'-' if rounded < 0 else ''}${abs(rounded):,.2f}"
 
 
 def _decimal(value: Decimal) -> str:

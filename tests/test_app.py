@@ -308,10 +308,7 @@ class HoverTooltipTests(TestCase):
 
 
 class PaceStatusTests(TestCase):
-    def test_early_exhaustion_overrides_only_green_statuses_in_both_modes(self):
-        start = datetime(2026, 9, 21, tzinfo=timezone.utc)
-        end = start + timedelta(days=7)
-        now = start + timedelta(days=3, hours=12)
+    def _display(self):
         app = MonitorApplication.__new__(MonitorApplication)
         app.values = {
             key: Mock()
@@ -331,6 +328,83 @@ class PaceStatusTests(TestCase):
         app.last_error = None
         app.store = Mock()
         app.result = Mock()
+        return app
+
+    def test_labels_values_and_forecast_follow_each_reading_in_the_same_mode(self):
+        app = self._display()
+        app.settings = Settings(schedule=Schedule(mode=UsageMode.WORK))
+        now = datetime.now(timezone.utc)
+        start, end = now - timedelta(days=1), now + timedelta(days=6)
+        app.result.window = Mock(
+            start=start, schedule=app.settings.schedule, timezone_name="UTC"
+        )
+        forecast = UsageForecast(
+            ForecastState.RUNS_OUT, now + timedelta(hours=2), 3, 3600
+        )
+        cases = (
+            (
+                UsageMetric.CREDITS,
+                10000,
+                "1250",
+                "Credits spent",
+                "1250 of 10000 (12.5%)",
+                "Credits left",
+                "8750 (87.5%)",
+                "credits",
+            ),
+            (
+                UsageMetric.USD,
+                400,
+                "50.01",
+                "Budget used (USD)",
+                "$50.01 of $400.00 (12.5%)",
+                "Budget left (USD)",
+                "$349.99 (87.5%)",
+                "budget",
+            ),
+            (
+                UsageMetric.PLAN_USAGE,
+                100,
+                "12.5",
+                "Plan usage",
+                "12.5% used",
+                "Usage remaining",
+                "87.5%",
+                "plan allowance",
+            ),
+        )
+        with patch(
+            "codex_credit_monitor_windows.app.estimate_usage", return_value=forecast
+        ):
+            for (
+                metric,
+                limit,
+                used,
+                spent_label,
+                spent,
+                left_label,
+                left,
+                noun,
+            ) in cases:
+                with self.subTest(metric=metric):
+                    app.result.observation = Observation(
+                        "u", "w", Decimal(limit), Decimal(used), end, now, start, metric
+                    )
+                    app._refresh_display()
+                    app.labels["spent"].set.assert_called_with(spent_label)
+                    app.labels["left"].set.assert_called_with(left_label)
+                    app.values["spent"].set.assert_called_with(spent)
+                    app.values["left"].set.assert_called_with(left)
+                    self.assertIn(
+                        f"run out of {noun}",
+                        app.forecast_tooltip.set_text.call_args.args[0],
+                    )
+
+    def test_early_exhaustion_overrides_only_green_statuses_in_both_modes(self):
+        start = datetime(2026, 9, 21, tzinfo=timezone.utc)
+        end = start + timedelta(days=7)
+        now = start + timedelta(days=3, hours=12)
+        app = self._display()
         with patch("codex_credit_monitor_windows.app.datetime") as clock:
             clock.now.return_value = now
             for mode in UsageMode:
@@ -497,6 +571,8 @@ class PaceStatusTests(TestCase):
                 app._refresh_display()
                 app.status.set.assert_called_with(label)
                 app.window_selector.grid_remove.assert_called()
+                app.labels["spent"].set.assert_called_with("Usage")
+                app.values["spent"].set.assert_called_with("—")
 
 
 class ForecastDisplayTests(TestCase):

@@ -21,6 +21,7 @@ class PaceState(str, Enum):
 
 class UsageMetric(str, Enum):
     CREDITS = "credits"
+    USD = "usd"
     PLAN_USAGE = "plan_usage"
 
 
