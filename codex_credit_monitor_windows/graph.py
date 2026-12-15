@@ -80,7 +80,6 @@ class UsageGraph(tk.Canvas):
         duration = (window.end - window.start).total_seconds()
         zone = ZoneInfo(window.timezone_name)
         actual_observations = daily_observations(observations, zone)
-        latest_limit = actual_observations[-1].limit
 
         def point(at: datetime, fraction: float) -> tuple[float, float]:
             x = left + plot_width * max(
@@ -105,7 +104,7 @@ class UsageGraph(tk.Canvas):
             )
 
         actual = [
-            point(item.observed_at, float(item.used / latest_limit))
+            point(item.observed_at, float(item.used / item.limit))
             for item in actual_observations
         ]
         if actual:
