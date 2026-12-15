@@ -5,7 +5,9 @@ import json
 import os
 import tempfile
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
+from enum import Enum
 from pathlib import Path
 
 from .domain import Schedule, Thresholds, UsageMode
@@ -48,6 +50,31 @@ def app_data_home() -> Path:
     return Path.home() / ".local" / "share" / "codex-credit-monitor-windows"
 
 
+class DateFormat(str, Enum):
+    SHORT = "D MMM YYYY"
+    LONG = "D MMMM YYYY"
+    MONTH_FIRST = "MMM D, YYYY"
+    DAY_MONTH_YEAR = "D/M/YYYY"
+    MONTH_DAY_YEAR = "M/D/YYYY"
+    YEAR_MONTH_DAY = "YYYY-M-D"
+
+    def render(self, value: date, *, compact: bool = False) -> str:
+        day, month, year = value.day, value.month, value.year
+        if self is DateFormat.YEAR_MONTH_DAY:
+            return f"{month}-{day}" if compact else f"{year}-{month}-{day}"
+        if self in (DateFormat.DAY_MONTH_YEAR, DateFormat.MONTH_DAY_YEAR):
+            first, second = (
+                (day, month) if self is DateFormat.DAY_MONTH_YEAR else (month, day)
+            )
+            return f"{first}/{second}" if compact else f"{first}/{second}/{year}"
+        if self is DateFormat.MONTH_FIRST:
+            return f"{value:%b} {day}" if compact else f"{value:%b} {day}, {year}"
+        if compact:
+            return f"{day} {value:%b}"
+        name = value.strftime("%B" if self is DateFormat.LONG else "%b")
+        return f"{day} {name} {year}"
+
+
 @dataclass(frozen=True)
 class Settings:
     schedule: Schedule = Schedule(mode=UsageMode.PERSONAL)
@@ -55,6 +82,7 @@ class Settings:
     notifications_enabled: bool = True
     wsl_distro: str | None = None
     timezone_name: str | None = None
+    date_format: DateFormat = DateFormat.SHORT
 
 
 class SettingsStore:
@@ -74,6 +102,10 @@ class SettingsStore:
         try:
             raw = json.loads(content)
             distro, timezone_name = raw.get("wsl_distro"), raw.get("timezone_name")
+            try:
+                date_format = DateFormat(raw.get("date_format", DateFormat.SHORT))
+            except ValueError:
+                date_format = DateFormat.SHORT
             return Settings(
                 Schedule(
                     int(raw["start_minutes"]),
@@ -92,6 +124,7 @@ class SettingsStore:
                     if isinstance(timezone_name, str) and timezone_name.strip()
                     else None
                 ),
+                date_format,
             )
         except (ValueError, TypeError, KeyError, AttributeError):
             return Settings()
@@ -108,6 +141,7 @@ class SettingsStore:
             "notifications_enabled": settings.notifications_enabled,
             "wsl_distro": settings.wsl_distro,
             "timezone_name": settings.timezone_name,
+            "date_format": settings.date_format.value,
         }
         fd, temporary = tempfile.mkstemp(
             prefix="settings-", suffix=".json", dir=self.path.parent

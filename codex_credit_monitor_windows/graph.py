@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from .domain import Observation, UsageMode, pace_guide_points
 from .forecast import forecast_points
+from .settings import DateFormat
 from .storage import Window
 
 
@@ -37,9 +38,17 @@ class UsageGraph(tk.Canvas):
         )
         self.window_data: Window | None = None
         self.observations: list[Observation] = []
+        self.date_format = DateFormat.SHORT
         self.bind("<Configure>", lambda _: self.draw())
 
-    def update(self, window: Window, observations: list[Observation]) -> None:
+    def update(
+        self,
+        window: Window,
+        observations: list[Observation],
+        *,
+        date_format: DateFormat,
+    ) -> None:
+        self.date_format = date_format
         self.window_data, self.observations = window, observations
         self.draw()
 
@@ -242,7 +251,7 @@ class UsageGraph(tk.Canvas):
             self.create_text(
                 x,
                 top + plot_height + 12,
-                text=at.astimezone(zone).strftime("%d %b"),
+                text=self.date_format.render(at.astimezone(zone), compact=True),
                 fill=MUTED,
                 anchor="n",
                 font=("Segoe UI", 9),

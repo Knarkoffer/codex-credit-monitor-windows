@@ -95,6 +95,11 @@ Select **Settings** in the monitor after it opens.
 
 - Set your time zone with an IANA name, such as `Europe/Stockholm` or
   `America/New_York`.
+- Choose **Date format** using the examples in the list. The default is
+  `5 Mar 2027`. All six formats omit leading zeros from days and months.
+  Saving updates Reset, Updated, the usage window, graph labels and forecasts
+  immediately. Graph labels omit the year and shorten month names to fit.
+  Times stay in 24-hour format.
 - Choose **Personal** or **Work** under **Usage mode**. Personal spreads your
   usage pace evenly across the full reset period, including evenings and
   weekends, with no working hours to configure. Work counts Monday through
@@ -160,7 +165,7 @@ remain explained below the details; they do not confirm your current balance.
 A red **Expiry forecast** row appears below **Updated** only when your recent
 usage trend predicts exhausting your allowance or budget before the next
 reset. Dates use the period's configured time zone, for example
-"Monday, 14 September at 19:00", or "Today at 19:00 (in 4 hours)" for today.
+"Monday, 14 Sep 2026 at 19:00", or "Today at 19:00 (in 4 hours)" for today.
 Hover anywhere over the row for the full explanation and the number of readings
 and hours behind the estimate. This always refers to the current period, even
 when you view an older period in the graph.

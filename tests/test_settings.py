@@ -1,5 +1,6 @@
 import ctypes
 import json
+from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -7,6 +8,7 @@ from unittest.mock import Mock, patch
 
 from codex_credit_monitor_windows.domain import Schedule, UsageMode
 from codex_credit_monitor_windows.settings import (
+    DateFormat,
     Settings,
     SettingsStore,
     _is_domain_joined,
@@ -14,6 +16,38 @@ from codex_credit_monitor_windows.settings import (
 
 
 class SettingsTests(TestCase):
+    def test_date_formats_round_trip_and_never_pad_days_or_months(self):
+        examples = {
+            DateFormat.SHORT: ("5 Mar 2027", "5 Mar"),
+            DateFormat.LONG: ("5 March 2027", "5 Mar"),
+            DateFormat.MONTH_FIRST: ("Mar 5, 2027", "Mar 5"),
+            DateFormat.DAY_MONTH_YEAR: ("5/3/2027", "5/3"),
+            DateFormat.MONTH_DAY_YEAR: ("3/5/2027", "3/5"),
+            DateFormat.YEAR_MONTH_DAY: ("2027-3-5", "3-5"),
+        }
+        day = date(2027, 3, 5)
+        with TemporaryDirectory() as directory:
+            store = SettingsStore(Path(directory) / "settings.json")
+            for fmt in DateFormat:
+                with self.subTest(fmt=fmt):
+                    full, compact = examples[fmt]
+                    self.assertEqual(fmt.render(day), full)
+                    self.assertEqual(fmt.render(day, compact=True), compact)
+                    store.save(Settings(date_format=fmt))
+                    self.assertEqual(store.load().date_format, fmt)
+
+    def test_unknown_date_format_preserves_other_saved_settings(self):
+        with TemporaryDirectory() as directory:
+            store = SettingsStore(Path(directory) / "settings.json")
+            settings = Settings(
+                schedule=Schedule(540, 1080), notifications_enabled=False
+            )
+            store.save(settings)
+            payload = json.loads(store.path.read_text())
+            payload["date_format"] = "unknown"
+            store.path.write_text(json.dumps(payload))
+            self.assertEqual(store.load(), settings)
+
     def test_first_launch_saves_domain_based_default_without_manual_save(self):
         for joined, mode in ((False, UsageMode.PERSONAL), (True, UsageMode.WORK)):
             with self.subTest(joined=joined), TemporaryDirectory() as directory:
@@ -83,6 +117,7 @@ class SettingsTests(TestCase):
             store.save(settings)
             payload = json.loads(store.path.read_text())
             del payload["usage_mode"]
+            del payload["date_format"]
             store.path.write_text(json.dumps(payload))
             with patch(
                 "codex_credit_monitor_windows.settings._is_domain_joined"

@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 from codex_credit_monitor_windows.domain import Observation, Schedule, UsageMode
 from codex_credit_monitor_windows.graph import USAGE, UsageGraph, daily_observations
+from codex_credit_monitor_windows.settings import DateFormat
 from codex_credit_monitor_windows.storage import Window
 
 
@@ -40,6 +41,7 @@ class GraphWindowTests(TestCase):
         self.start = datetime(2025, 1, 8, tzinfo=UTC)
         self.end = self.start + timedelta(days=7)
         self.graph = Mock(spec=UsageGraph)
+        self.graph.date_format = DateFormat.SHORT
         self.graph.winfo_width.return_value = 520
         self.graph.winfo_height.return_value = 300
         self.graph.window_data = Window(
@@ -159,7 +161,14 @@ class GraphWindowTests(TestCase):
         labels = [
             call.kwargs.get("text") for call in self.graph.create_text.call_args_list
         ]
-        self.assertIn("07 Jan", labels)
+        self.assertIn("7 Jan", labels)
+
+    def test_graph_uses_the_selected_format_without_the_year(self):
+        self.graph.date_format = DateFormat.MONTH_DAY_YEAR
+        UsageGraph._draw_time_grid(
+            self.graph, self.graph.window_data, lambda at, fraction: (0, 0), 42, 224
+        )
+        self.assertEqual(self.graph.create_text.call_args_list[0].kwargs["text"], "1/8")
 
     def test_graph_fits_reduced_height_in_a_compact_window(self):
         self.graph.winfo_height.return_value = 200

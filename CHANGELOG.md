@@ -3,6 +3,15 @@
 Entries use the date of the application version change. Version history before
 0.2.0 was reconstructed from repository history without rewriting Git history.
 
+## 1.2.0 - 2026-12-15
+
+Added by: Knarkoffer
+
+### Added
+
+- Choose how dates appear in the monitor, usage windows, graph and forecast.
+  All six choices omit leading zeros from days and months.
+
 ## 1.1.0 - 2026-12-15
 
 Added by: Knarkoffer

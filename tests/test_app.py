@@ -20,7 +20,7 @@ from codex_credit_monitor_windows.app import (
     _distro_from_login_source,
     _format_clock_time,
     _format_forecast_date,
-    _format_in_timezone,
+    _format_timestamp,
     _format_pace_status,
     _forecast_message,
     _login_source_choices,
@@ -34,7 +34,7 @@ from codex_credit_monitor_windows.domain import (
     UsageMetric,
     UsageMode,
 )
-from codex_credit_monitor_windows.settings import Settings, SettingsStore
+from codex_credit_monitor_windows.settings import DateFormat, Settings, SettingsStore
 from codex_credit_monitor_windows.forecast import ForecastState, UsageForecast
 from codex_credit_monitor_windows.storage import HistoryStore
 from codex_credit_monitor_windows.usage import CredentialsUnavailableError, UsageError
@@ -121,7 +121,7 @@ class TimezoneTests(TestCase):
         value = datetime(2025, 1, 1, 1, 30, tzinfo=timezone.utc)
 
         self.assertEqual(
-            _format_in_timezone(value, "America/New_York", "%d %b %Y, %H:%M"),
+            _format_timestamp(value, "America/New_York", DateFormat.SHORT),
             "31 Dec 2024, 20:30",
         )
 
@@ -259,6 +259,28 @@ class UsageModeTests(TestCase):
             self.assertEqual(graph_window.schedule.mode, UsageMode.PERSONAL)
             self.assertEqual(len(observations), 1)
             self.assertEqual(app.selected_window, window_id)
+
+            changed = replace(personal, date_format=DateFormat.YEAR_MONTH_DAY)
+            with patch.object(app.store, "update_pacing") as update_pacing:
+                app._apply_settings(changed)
+                update_pacing.assert_not_called()
+            self.assertEqual(app.settings_store.load(), changed)
+            self.assertEqual(
+                app.graph.update.call_args.kwargs["date_format"], changed.date_format
+            )
+            self.assertEqual(app.selected_window, window_id)
+            self.assertIn(
+                changed.date_format.render(start),
+                app.window_choice.set.call_args.args[0],
+            )
+            reading = app.result.observation
+            for key, value in (
+                ("reset", reading.reset_at),
+                ("updated", reading.observed_at),
+            ):
+                app.values[key].set.assert_called_with(
+                    f"{value.year}-{value.month}-{value.day}, {value:%H:%M}"
+                )
 
     def test_settings_can_be_saved_before_first_successful_refresh(self):
         app = MonitorApplication.__new__(MonitorApplication)
@@ -576,10 +598,27 @@ class PaceStatusTests(TestCase):
 
 
 class ForecastDisplayTests(TestCase):
+    def test_forecast_and_tooltip_use_selected_date_after_timezone_conversion(self):
+        now = datetime(2026, 12, 31, 12, tzinfo=timezone.utc)
+        later = now + timedelta(hours=12)
+        reading = Observation(
+            "u", "w", Decimal(100), Decimal(90), now + timedelta(days=3), now
+        )
+        forecast = UsageForecast(ForecastState.RUNS_OUT, later, 3, 3600)
+        fmt = DateFormat.DAY_MONTH_YEAR
+        text = _format_forecast_date(later, "Europe/Stockholm", now, fmt)
+        self.assertEqual(text, "Friday, 1/1/2027 at 01:00")
+        self.assertIn(
+            text,
+            _forecast_message(
+                forecast, reading, Schedule(), "Europe/Stockholm", now, fmt
+            ),
+        )
+
     def test_forecast_dates_use_readable_dates_or_today_with_a_countdown(self):
         now = datetime(2026, 9, 14, 13, tzinfo=timezone.utc)
         cases = (
-            (timedelta(days=1, hours=4), "Tuesday, 15 September at 19:00"),
+            (timedelta(days=1, hours=4), "Tuesday, 15 Sep 2026 at 19:00"),
             (timedelta(hours=4), "Today at 19:00 (in 4 hours)"),
             (timedelta(hours=1, minutes=1), "Today at 16:01 (in 1 hour 1 minute)"),
             (timedelta(minutes=20), "Today at 15:20 (in 20 minutes)"),
@@ -603,7 +642,7 @@ class ForecastDisplayTests(TestCase):
         now = datetime(2026, 9, 14, 21, tzinfo=timezone.utc)
         self.assertEqual(
             _format_forecast_date(now + timedelta(hours=2), "Europe/Stockholm", now),
-            "Tuesday, 15 September at 01:00",
+            "Tuesday, 15 Sep 2026 at 01:00",
         )
 
     def test_countdown_measures_elapsed_time_across_the_dst_clock_change(self):
@@ -667,7 +706,7 @@ class ForecastDisplayTests(TestCase):
                 app.forecast_row.grid.assert_called_once_with()
                 text = app.forecast_tooltip.set_text.call_args.args[0]
                 self.assertIn(
-                    "run out of plan allowance around Monday, 06 January 2025 at 19:00 CET",
+                    "run out of plan allowance around Monday, 6 Jan 2025 at 19:00 CET",
                     text,
                 )
                 self.assertIn("3 readings over 2.0 calendar hours", text)

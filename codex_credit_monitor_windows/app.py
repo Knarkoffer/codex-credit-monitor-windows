@@ -9,7 +9,7 @@ import time
 import tkinter as tk
 import webbrowser
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from tkinter import font as tkfont
 from tkinter import messagebox, ttk
@@ -27,7 +27,7 @@ from .domain import (
 )
 from .forecast import STALE_SECONDS, ForecastState, UsageForecast, estimate_usage
 from .graph import UsageGraph
-from .settings import Settings, SettingsStore
+from .settings import DateFormat, Settings, SettingsStore
 from .single_instance import SingleInstance
 from .storage import CommitResult, HistoryStore
 from .tray import TrayController, create_icon_image
@@ -91,8 +91,11 @@ def _distro_from_login_source(value: str) -> str | None:
     return None if not selected or selected == AUTOMATIC_LOGIN_SOURCE else selected
 
 
-def _format_in_timezone(value: datetime, timezone_name: str, pattern: str) -> str:
-    return value.astimezone(ZoneInfo(timezone_name)).strftime(pattern)
+def _format_timestamp(
+    value: datetime, timezone_name: str, date_format: DateFormat
+) -> str:
+    local = value.astimezone(ZoneInfo(timezone_name))
+    return f"{date_format.render(local)}, {local:%H:%M}"
 
 
 def _format_pace_status(state: PaceState, *, warning: bool = False) -> str:
@@ -108,11 +111,16 @@ def _format_pace_status(state: PaceState, *, warning: bool = False) -> str:
     return f"{state.value}  {symbol}"
 
 
-def _format_forecast_date(value: datetime, timezone_name: str, at: datetime) -> str:
+def _format_forecast_date(
+    value: datetime,
+    timezone_name: str,
+    at: datetime,
+    date_format: DateFormat = DateFormat.SHORT,
+) -> str:
     zone = ZoneInfo(timezone_name)
     local = value.astimezone(zone)
     if local.date() != at.astimezone(zone).date():
-        return f"{local:%A}, {local.day} {local:%B} at {local:%H:%M}"
+        return f"{local:%A}, {date_format.render(local)} at {local:%H:%M}"
     seconds = (
         value.astimezone(timezone.utc) - at.astimezone(timezone.utc)
     ).total_seconds()
@@ -136,6 +144,7 @@ def _forecast_message(
     schedule: Schedule,
     timezone_name: str,
     at: datetime,
+    date_format: DateFormat = DateFormat.SHORT,
 ) -> str:
     allowance = {
         UsageMetric.PLAN_USAGE: "plan allowance",
@@ -147,9 +156,8 @@ def _forecast_message(
         if forecast.exhaustion_at <= at:
             message = f"The recent trend suggests your {allowance} may already be exhausted. Refresh to check."
         else:
-            when = _format_in_timezone(
-                forecast.exhaustion_at, timezone_name, "%A, %d %B %Y at %H:%M %Z"
-            )
+            local = forecast.exhaustion_at.astimezone(ZoneInfo(timezone_name))
+            when = f"{local:%A}, {date_format.render(local)} at {local:%H:%M %Z}"
             message = f"If your recent usage trend continues, you'll run out of {allowance} around {when}."
     else:
         message = {
@@ -676,13 +684,12 @@ class MonitorApplication:
             else "Unavailable"
         )
         timezone_name = self.result.window.timezone_name
+        date_format = self.settings.date_format
         self.values["reset"].set(
-            _format_in_timezone(observation.reset_at, timezone_name, "%d %b %Y, %H:%M")
+            _format_timestamp(observation.reset_at, timezone_name, date_format)
         )
         self.values["updated"].set(
-            _format_in_timezone(
-                observation.observed_at, timezone_name, "%d %b %Y, %H:%M"
-            )
+            _format_timestamp(observation.observed_at, timezone_name, date_format)
         )
         messages = (
             ["Data is stale; pace is frozen at the 30-minute freshness boundary."]
@@ -699,11 +706,18 @@ class MonitorApplication:
             return
         assert forecast.exhaustion_at is not None
         self.forecast.set(
-            _format_forecast_date(forecast.exhaustion_at, window.timezone_name, now)
+            _format_forecast_date(
+                forecast.exhaustion_at, window.timezone_name, now, date_format
+            )
         )
         self.forecast_tooltip.set_text(
             _forecast_message(
-                forecast, observation, window.schedule, window.timezone_name, now
+                forecast,
+                observation,
+                window.schedule,
+                window.timezone_name,
+                now,
+                date_format,
             )
         )
         self.forecast_row.grid()
@@ -725,13 +739,10 @@ class MonitorApplication:
                 UsageMetric.USD: "USD",
                 UsageMetric.CREDITS: "Credits",
             }[window.metric]
-            label = (
-                prefix
-                + _format_in_timezone(window.start, window.timezone_name, "%d %b %Y")
-                + " – "
-                + _format_in_timezone(window.end, window.timezone_name, "%d %b %Y")
-                + f" · {unit}"
-            )
+            zone = ZoneInfo(window.timezone_name)
+            start = self.settings.date_format.render(window.start.astimezone(zone))
+            end = self.settings.date_format.render(window.end.astimezone(zone))
+            label = f"{prefix}{start} – {end} · {unit}"
             choices.append(label)
             self.window_labels[label] = window.id
         self.window_box["values"] = choices
@@ -751,7 +762,9 @@ class MonitorApplication:
         self.selected_window = window_id
         try:
             self.graph.update(
-                self.store.window(window_id), self.store.observations(window_id)
+                self.store.window(window_id),
+                self.store.observations(window_id),
+                date_format=self.settings.date_format,
             )
         except KeyError:
             self.graph.clear()
@@ -772,8 +785,11 @@ class MonitorApplication:
 
     def _apply_settings(self, settings: Settings) -> None:
         self.settings_store.save(settings)
-        self.settings = settings
-        if self.result is not None:
+        if self.result is not None and (
+            self.settings.schedule != settings.schedule
+            or self.settings.thresholds != settings.thresholds
+            or self.settings.timezone_name != settings.timezone_name
+        ):
             window = self.store.update_pacing(
                 self.result.window.id,
                 settings.schedule,
@@ -781,6 +797,8 @@ class MonitorApplication:
                 _timezone_name(settings.timezone_name),
             )
             self.result = replace(self.result, window=window, notify=False)
+        self.settings = settings
+        if self.result is not None:
             self._reload_windows()
         self._refresh_display()
 
@@ -866,6 +884,11 @@ class MonitorApplication:
         dialog.grab_set()
         installed_distros = distributions()
         initial_distro = self.settings.wsl_distro or AUTOMATIC_LOGIN_SOURCE
+
+        def date_label(fmt: DateFormat) -> str:
+            return f"{fmt.render(date(2027, 3, 5))}  ({fmt.value})"
+
+        date_choices = {date_label(fmt): fmt for fmt in DateFormat}
         fields = {
             "mode": tk.StringVar(value=self.settings.schedule.mode.value.title()),
             "start": tk.StringVar(
@@ -878,6 +901,7 @@ class MonitorApplication:
             "base": tk.StringVar(value=str(self.settings.thresholds.critical_base)),
             "growth": tk.StringVar(value=str(self.settings.thresholds.critical_growth)),
             "distro": tk.StringVar(value=initial_distro),
+            "date_format": tk.StringVar(value=date_label(self.settings.date_format)),
             "timezone": tk.StringVar(
                 value=self.settings.timezone_name or _timezone_name(None)
             ),
@@ -906,6 +930,7 @@ class MonitorApplication:
             ("Critical growth", "growth"),
             ("Codex login source", "distro"),
             ("Time zone (IANA, e.g. Europe/Stockholm)", "timezone"),
+            ("Date format", "date_format"),
         )
         work_widgets = []
         for row, (label, key) in enumerate(labels, start=2):
@@ -924,6 +949,14 @@ class MonitorApplication:
                 )
                 entry.grid(row=row, column=1, padx=16, pady=5)
                 work_widgets.extend((label_widget, entry))
+            elif key == "date_format":
+                ttk.Combobox(
+                    dialog,
+                    textvariable=fields[key],
+                    values=tuple(date_choices),
+                    state="readonly",
+                    width=42,
+                ).grid(row=row, column=1, padx=16, pady=5)
             elif key == "distro":
                 ttk.Combobox(
                     dialog,
@@ -978,6 +1011,7 @@ class MonitorApplication:
                     fields["notify"].get(),
                     _distro_from_login_source(fields["distro"].get()),
                     timezone_name,
+                    date_choices[fields["date_format"].get()],
                 )
                 self._apply_settings(settings)
             except (
