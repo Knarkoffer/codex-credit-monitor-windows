@@ -1,7 +1,7 @@
 # Codex Credit Monitor for Windows + WSL
 
 Codex Credit Monitor is a small Windows desktop app that shows your Codex plan
-usage or enterprise credit allocation, how quickly you are using it, and when
+usage, credit allocation, or USD budget, how quickly you are using it, and when
 the current window resets. It refreshes when it opens and then every 15 minutes.
 If the token file is unavailable, it retries every 2 minutes until it can read
 the login again, including when the selected WSL distribution is stopped.
@@ -118,10 +118,20 @@ updates the current period's pace and graph immediately, keeps your saved
 working hours and usage history, and applies to future periods. Completed
 periods retain their saved mode. Switching itself does not send an alert.
 
-The monitor detects the account plan from the Codex login and authenticated
-usage response. Personal plans show the longest available rate-limit window
-(normally the weekly limit); enterprise usage-based plans show their individual
-credit allocation.
+The monitor checks the plan on each refresh. It uses the plan in the usage
+response first and falls back to the Codex login. The Personal and Work
+settings only control pacing.
+
+- Personal subscriptions such as Plus and Pro show **Plan usage** as a
+  percentage of the longest available rate-limit window, usually a week.
+- Enterprise `ent26` accounts with an individual spending limit show **Budget
+  used (USD)** and **Budget left (USD)**.
+- Credit allocations show **Credits spent** and **Credits left**.
+
+An explicit USD or credit unit on the individual limit takes precedence over
+the plan. The monitor never converts amounts between credits and dollars.
+When the unit changes, the graph starts a separate usage window and the
+forecast waits for fresh readings. Older windows keep their recorded units.
 
 The monitor prefers a native Windows Codex login at
 `%USERPROFILE%\.codex\auth.json`. Otherwise, it reads the login from the selected
@@ -132,7 +142,7 @@ WSL distribution. It never changes either login.
 The header normally shows Safe, On pace, Ahead, or Critically ahead based on
 your usage relative to the selected schedule. At 100% usage or above,
 **Allowance exhausted** takes priority over pace. This refers to the monitored
-credits or plan allowance, not a raw token count.
+credits, USD budget, or plan allowance.
 
 **At risk** appears in orange with a warning symbol instead of Safe or On pace
 when the expiry forecast predicts running out more than 5% of the full allowance
@@ -148,7 +158,7 @@ remain explained below the details; they do not confirm your current balance.
 ## Usage forecast
 
 A red **Expiry forecast** row appears below **Updated** only when your recent
-usage trend predicts running out of credits or plan allowance before the next
+usage trend predicts exhausting your allowance or budget before the next
 reset. Dates use the period's configured time zone, for example
 "Monday, 14 September at 19:00", or "Today at 19:00 (in 4 hours)" for today.
 Hover anywhere over the row for the full explanation and the number of readings
@@ -228,8 +238,8 @@ than one distribution, select it in **Settings**, then refresh the monitor.
 
 **The monitor says your account is not eligible or shows HTTP 402**
 
-Check that the logged-in ChatGPT account has an eligible Codex plan or credit
-allocation. Run `codex login` again if you need to choose a different account.
+Check that the logged-in ChatGPT account has an eligible Codex plan or spending
+limit. Run `codex login` again if you need to choose a different account.
 
 **The displayed pace is wrong**
 
@@ -240,5 +250,5 @@ zone and working-day values when using that mode.
 ## Privacy
 
 To refresh the display, the app requests Codex usage data from ChatGPT. It does
-not write OAuth tokens, response bodies, account IDs, or credit values to logs.
+not write OAuth tokens, response bodies, account IDs, or usage amounts to logs.
 If a refresh fails, the last successful display and history remain available.

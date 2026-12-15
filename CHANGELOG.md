@@ -3,6 +3,16 @@
 Entries use the date of the application version change. Version history before
 0.2.0 was reconstructed from repository history without rewriting Git history.
 
+## 1.1.0 - 2026-12-15
+
+Added by: Knarkoffer
+
+### Added
+
+- Show Enterprise `ent26` budgets in USD, keep credit allocations in credits,
+  and show plan usage as a percentage for personal rate limits. Label each
+  usage window and keep forecasts separate when the unit changes.
+
 ## 1.0.1 - 2026-12-15
 
 Added by: Knarkoffer

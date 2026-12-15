@@ -18,6 +18,32 @@ from codex_credit_monitor_windows.storage import HistoryStore
 
 
 class StorageTests(TestCase):
+    def test_dollar_budget_starts_separate_history_even_with_the_same_reset(self):
+        now = datetime(2026, 12, 14, 12, tzinfo=timezone.utc)
+        end = datetime(2027, 1, 1, tzinfo=timezone.utc)
+        credits = Observation("u", "w", Decimal(10000), Decimal(500), end, now)
+        usd = Observation(
+            "u",
+            "w",
+            Decimal(400),
+            Decimal("20.0123"),
+            end,
+            now + timedelta(minutes=15),
+            metric=UsageMetric.USD,
+        )
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "history.sqlite"
+            with closing(HistoryStore(path)) as store:
+                old = store.commit(credits, Schedule(), Thresholds(), "UTC")
+                current = store.commit(usd, Schedule(), Thresholds(), "UTC")
+                self.assertNotEqual(old.window.id, current.window.id)
+                self.assertFalse(current.notify)
+            with closing(HistoryStore(path)) as store:
+                for result in (old, current):
+                    (reading,) = store.observations(result.window.id)
+                    self.assertEqual(reading.metric, result.observation.metric)
+                    self.assertEqual(reading.used, result.observation.used)
+
     def test_one_second_boundary_jitter_keeps_the_period(self):
         for shift in (-1, 1):
             with self.subTest(shift=shift), TemporaryDirectory() as directory:

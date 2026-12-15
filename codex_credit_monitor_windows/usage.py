@@ -28,9 +28,13 @@ RATE_WINDOW_PLANS = frozenset(
         "go",
         "plus",
         "pro",
+        "prolite",
         "pro_lite",
+        "promax",
+        "pro_max",
         "team",
         "business",
+        "self_serve_business_prolite",
         "self_serve_business_pro_lite",
     }
 )
@@ -181,7 +185,7 @@ def fetch_usage(credentials: Credentials, now: datetime | None = None) -> Observ
             ) from error
         if error.code == 402:
             raise UsageError(
-                "The selected ChatGPT account is not currently eligible for Codex usage data (HTTP 402). Check its Codex plan or credits, then run `codex login` in WSL if you need to select a different account."
+                "The selected ChatGPT account is not currently eligible for Codex usage data (HTTP 402). Check its Codex plan or allowance, then run `codex login` in WSL if you need to select a different account."
             ) from error
         raise UsageError(f"The usage service returned HTTP {error.code}.") from error
     except (urllib.error.URLError, TimeoutError, OSError) as error:
@@ -203,7 +207,9 @@ def decode_usage(
         _string(root.get("account_id")) or credentials.account_id,
     )
     plan_type = (
-        _string(_get(root, "plan_type", "planType")) or credentials.plan_type or ""
+        _string(_get(root, "plan_type", "planType"))
+        or _string(credentials.plan_type)
+        or ""
     ).lower()
     node = _limit_node(root)
     rate_window = _rate_window(root)
@@ -211,7 +217,7 @@ def decode_usage(
         raise UsageError("The usage response did not identify a user and workspace.")
     if node is None and rate_window is None:
         raise UsageError(
-            "The usage response did not contain a supported credit limit or rate-limit window."
+            "The usage response did not contain a supported spending limit or rate-limit window."
         )
     try:
         if rate_window is not None and (node is None or plan_type in RATE_WINDOW_PLANS):
@@ -243,11 +249,20 @@ def decode_usage(
             _decimal(node.get("used")),
             _timestamp(_get(node, "reset_at", "resets_at", "resetsAt")),
             observed_at,
+            metric=_limit_metric(node, plan_type),
         )
     except (ValueError, TypeError, InvalidOperation) as error:
         raise UsageError(
             "The usage response contained incomplete or invalid usage values."
         ) from error
+
+
+def _limit_metric(node: dict[str, Any], plan_type: str) -> UsageMetric:
+    """Keep the supplied amounts in their native unit. Older plans use credits."""
+    unit = _string(node.get("unit")) or _string(node.get("currency"))
+    if unit and unit.lower() in ("usd", "credits"):
+        return UsageMetric(unit.lower())
+    return UsageMetric.USD if plan_type == "ent26" else UsageMetric.CREDITS
 
 
 def _limit_node(root: dict[str, Any]) -> dict[str, Any] | None:
