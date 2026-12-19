@@ -37,11 +37,13 @@ class UsageDecoderTests(TestCase):
             }
         }
         result = decode_usage(json.dumps(payload).encode(), self.now, self.credentials)
+        self.assertEqual(result.plan_label, "Unknown")
+        (result,) = result.observations
         self.assertEqual(str(result.limit), "100.25")
         self.assertEqual(result.workspace_id, "workspace")
         self.assertEqual(result.metric, UsageMetric.CREDITS)
 
-    def test_personal_plan_uses_the_longest_rate_limit_window(self):
+    def test_personal_plan_tracks_both_rate_limit_windows(self):
         payload = {
             "plan_type": "plus",
             "rate_limit": {
@@ -58,6 +60,10 @@ class UsageDecoderTests(TestCase):
             },
         }
         result = decode_usage(json.dumps(payload).encode(), self.now, self.credentials)
+        self.assertEqual(result.plan_label, "Plus")
+        short, result = result.observations
+        self.assertEqual(short.used, 3)
+        self.assertEqual(short.reset_at - short.window_start, timedelta(hours=5))
         self.assertEqual(result.metric, UsageMetric.PLAN_USAGE)
         self.assertEqual(result.used, 8)
         self.assertEqual(result.limit, 100)
@@ -88,6 +94,8 @@ class UsageDecoderTests(TestCase):
             },
         }
         result = decode_usage(json.dumps(payload).encode(), self.now, credentials)
+        self.assertEqual(result.plan_label, "Pro")
+        (result,) = result.observations
         self.assertEqual(result.metric, UsageMetric.PLAN_USAGE)
         self.assertEqual(result.used, 12)
 
@@ -117,6 +125,8 @@ class UsageDecoderTests(TestCase):
             "plus",
         )
         result = decode_usage(json.dumps(payload).encode(), self.now, credentials)
+        self.assertEqual(result.plan_label, "Enterprise")
+        (result,) = result.observations
         self.assertEqual(result.metric, UsageMetric.CREDITS)
         self.assertEqual(result.used, 8000)
 
@@ -153,6 +163,7 @@ class UsageDecoderTests(TestCase):
                     self.now,
                     replace(self.credentials, plan_type=hint),
                 )
+                (result,) = result.observations
                 self.assertEqual(result.metric, metric)
                 expected = (
                     (18, 100)
@@ -173,6 +184,7 @@ class UsageDecoderTests(TestCase):
                     self.now,
                     replace(self.credentials, plan_type=hint),
                 )
+                (result,) = result.observations
                 self.assertEqual(result.metric, expected)
 
     def test_ent26_with_only_a_rate_window_still_shows_percentages(self):
@@ -183,6 +195,8 @@ class UsageDecoderTests(TestCase):
         }
         payload = {"plan_type": "ent26", "rate_limit": {"primary_window": window}}
         result = decode_usage(json.dumps(payload).encode(), self.now, self.credentials)
+        self.assertEqual(result.plan_label, "Enterprise")
+        (result,) = result.observations
         self.assertEqual(result.metric, UsageMetric.PLAN_USAGE)
 
     def test_reads_plan_type_from_the_id_token(self):

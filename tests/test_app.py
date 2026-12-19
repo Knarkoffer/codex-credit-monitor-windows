@@ -36,8 +36,12 @@ from codex_credit_monitor_windows.domain import (
 )
 from codex_credit_monitor_windows.settings import Settings, SettingsStore
 from codex_credit_monitor_windows.forecast import ForecastState, UsageForecast
-from codex_credit_monitor_windows.storage import HistoryStore
-from codex_credit_monitor_windows.usage import CredentialsUnavailableError, UsageError
+from codex_credit_monitor_windows.storage import HistoryStore, Window
+from codex_credit_monitor_windows.usage import (
+    CredentialsUnavailableError,
+    UsageError,
+    UsageSnapshot,
+)
 
 
 class FakeShell32:
@@ -233,10 +237,11 @@ class UsageModeTests(TestCase):
             app.graph = Mock()
             app.window_box = {}
             app.window_choice = Mock()
+            app.results = {app.result.window.label: app.result}
             app.values = {
-                key: Mock()
-                for key in ("spent", "left", "working", "pace", "reset", "updated")
+                key: Mock() for key in ("spent", "left", "working", "pace", "updated")
             }
+            app.mode = Mock()
             app.window_selector = Mock()
             app.labels = {key: Mock() for key in ("spent", "left", "working")}
             app.tray = Mock()
@@ -254,7 +259,8 @@ class UsageModeTests(TestCase):
 
             self.assertEqual(app.settings_store.load(), personal)
             self.assertEqual(app.result.window.schedule.mode, UsageMode.PERSONAL)
-            app.labels["working"].set.assert_called_with("Calendar time (Personal)")
+            app.labels["working"].set.assert_called_with("Calendar time")
+            app.mode.set.assert_called_with("Personal")
             graph_window, observations = app.graph.update.call_args.args
             self.assertEqual(graph_window.schedule.mode, UsageMode.PERSONAL)
             self.assertEqual(len(observations), 1)
@@ -311,9 +317,9 @@ class PaceStatusTests(TestCase):
     def _display(self):
         app = MonitorApplication.__new__(MonitorApplication)
         app.values = {
-            key: Mock()
-            for key in ("spent", "left", "working", "pace", "reset", "updated")
+            key: Mock() for key in ("spent", "left", "working", "pace", "updated")
         }
+        app.mode = Mock()
         app.window_selector = Mock()
         app.labels = {key: Mock() for key in ("spent", "left", "working")}
         for name in (
@@ -328,6 +334,7 @@ class PaceStatusTests(TestCase):
         app.last_error = None
         app.store = Mock()
         app.result = Mock()
+        app.results = {"reference": app.result}
         return app
 
     def test_labels_values_and_forecast_follow_each_reading_in_the_same_mode(self):
@@ -335,9 +342,7 @@ class PaceStatusTests(TestCase):
         app.settings = Settings(schedule=Schedule(mode=UsageMode.WORK))
         now = datetime.now(timezone.utc)
         start, end = now - timedelta(days=1), now + timedelta(days=6)
-        app.result.window = Mock(
-            start=start, schedule=app.settings.schedule, timezone_name="UTC"
-        )
+        reset = f" · resets {end:%d %b, %H:%M}"
         forecast = UsageForecast(
             ForecastState.RUNS_OUT, now + timedelta(hours=2), 3, 3600
         )
@@ -349,7 +354,7 @@ class PaceStatusTests(TestCase):
                 "Credits spent",
                 "1250 of 10000 (12.5%)",
                 "Credits left",
-                "8750 (87.5%)",
+                "8750 (87.5%)" + reset,
                 "credits",
             ),
             (
@@ -359,15 +364,15 @@ class PaceStatusTests(TestCase):
                 "Budget used (USD)",
                 "$50.01 of $400.00 (12.5%)",
                 "Budget left (USD)",
-                "$349.99 (87.5%)",
+                "$349.99 (87.5%)" + reset,
                 "budget",
             ),
             (
                 UsageMetric.PLAN_USAGE,
                 100,
                 "12.5",
-                "Plan usage",
-                "12.5% used",
+                "Weekly limit",
+                "12.5% used" + reset,
                 "Usage remaining",
                 "87.5%",
                 "plan allowance",
@@ -389,6 +394,9 @@ class PaceStatusTests(TestCase):
                 with self.subTest(metric=metric):
                     app.result.observation = Observation(
                         "u", "w", Decimal(limit), Decimal(used), end, now, start, metric
+                    )
+                    app.result.window = Window(
+                        1, "account", start, end, "UTC", app.settings.schedule, metric
                     )
                     app._refresh_display()
                     app.labels["spent"].set.assert_called_with(spent_label)
@@ -506,9 +514,9 @@ class PaceStatusTests(TestCase):
         now = datetime(2026, 9, 14, 12, tzinfo=timezone.utc)
         start, end = now - timedelta(days=7), now + timedelta(minutes=1)
         app.values = {
-            key: Mock()
-            for key in ("spent", "left", "working", "pace", "reset", "updated")
+            key: Mock() for key in ("spent", "left", "working", "pace", "updated")
         }
+        app.mode = Mock()
         app.window_selector = Mock()
         app.labels = {key: Mock() for key in ("spent", "left", "working")}
         app.tray = Mock()
@@ -519,6 +527,7 @@ class PaceStatusTests(TestCase):
         app.store = Mock()
         app.store.observations.return_value = []
         app.result = Mock()
+        app.results = {"reference": app.result}
         app.result.window = Mock(
             start=start, schedule=app.settings.schedule, timezone_name="UTC"
         )
@@ -647,10 +656,11 @@ class ForecastDisplayTests(TestCase):
                     )
                 if offset == -7:
                     app.selected_window = app.result.window.id
+            app.results = {app.result.window.label: app.result}
             app.values = {
-                key: Mock()
-                for key in ("spent", "left", "working", "pace", "reset", "updated")
+                key: Mock() for key in ("spent", "left", "working", "pace", "updated")
             }
+            app.mode = Mock()
             app.window_selector = Mock()
             app.labels = {key: Mock() for key in ("spent", "left", "working")}
             app.tray = Mock()
@@ -845,6 +855,63 @@ class RefreshRetryTests(TestCase):
 
 
 class WindowSelectionTests(TestCase):
+    def test_pace_reference_survives_short_reset_and_switches_to_usd_budget(self):
+        app = MonitorApplication.__new__(MonitorApplication)
+        app.settings = Settings(timezone_name="UTC", notifications_enabled=False)
+        app.result = None
+        app.graph = Mock()
+        app.window_box = {}
+        app.window_choice = Mock()
+        app.plan = Mock()
+        app.reference_choice = Mock()
+        app.reference_box = Mock()
+        app._finish_refresh = Mock()
+        app._refresh_display = Mock()
+        start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        weekly = Observation(
+            "u",
+            "w",
+            Decimal(100),
+            Decimal(8),
+            start + timedelta(days=7),
+            start,
+            start,
+            UsageMetric.PLAN_USAGE,
+        )
+        short = replace(weekly, reset_at=start + timedelta(hours=5), used=Decimal(3))
+        with TemporaryDirectory() as directory, ExitStack() as resources:
+            app.store = HistoryStore(Path(directory) / "history.sqlite")
+            resources.callback(app.store.close)
+            app._commit_observation(UsageSnapshot("plus", (short, weekly)))
+            self.assertIsNone(app.last_error)
+            self.assertEqual(app.result.observation, short)
+            app.reference_choice.get.return_value = "Weekly limit"
+            app._reference_changed()
+            weekly_id = app.selected_window
+            next_short = replace(
+                short,
+                window_start=short.reset_at,
+                observed_at=short.reset_at,
+                reset_at=short.reset_at + timedelta(hours=5),
+                used=Decimal(1),
+            )
+            latest = replace(weekly, observed_at=short.reset_at, used=Decimal(12))
+            app._commit_observation(UsageSnapshot("plus", (next_short, latest)))
+            self.assertIsNone(app.last_error)
+            self.assertEqual(app.selected_window, weekly_id)
+            self.assertEqual(app.result.observation, latest)
+            self.assertEqual(app.graph.update.call_args.args[1], [weekly, latest])
+            periods = app.graph.update.call_args.kwargs["companions"]
+            self.assertEqual([items for _, items in periods], [[short], [next_short]])
+
+            budget = replace(latest, metric=UsageMetric.USD, window_start=None)
+            app._commit_observation(UsageSnapshot("ent26", (budget,)))
+            self.assertIsNone(app.last_error)
+            app.plan.set.assert_called_with("Enterprise")
+            app.reference_choice.set.assert_called_with("Budget (USD)")
+            self.assertIn(" · USD", app.window_choice.set.call_args.args[0])
+            self.assertEqual(app.graph.update.call_args.kwargs["companions"], [])
+
     def test_refresh_follows_current_period_but_preserves_a_historical_selection(self):
         for selection in ("current", "historical", "initial"):
             with (
@@ -894,7 +961,10 @@ class WindowSelectionTests(TestCase):
                 # would select the previous period ahead of the current one.
                 incoming = sample(start - timedelta(days=1), start + timedelta(days=2))
 
-                app._commit_observation(incoming)
+                app.plan = Mock()
+                app.reference_choice = Mock()
+                app.reference_box = Mock()
+                app._commit_observation(UsageSnapshot("plus", (incoming,)))
 
                 self.assertIsNone(app.last_error)
                 self.assertNotEqual(app.result.window.id, current.window.id)

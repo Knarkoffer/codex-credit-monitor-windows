@@ -16,6 +16,8 @@ from .domain import (
     UsageMetric,
     UsageMode,
     evaluate,
+    limit_label,
+    limit_seconds,
     previous_calendar_month,
 )
 from .settings import app_data_home
@@ -37,6 +39,16 @@ class Window:
     timezone_name: str
     schedule: Schedule
     metric: UsageMetric = UsageMetric.CREDITS
+
+    @property
+    def seconds(self) -> int:
+        return limit_seconds(self.metric, self.start, self.end)
+
+    @property
+    def label(self) -> str:
+        if self.metric is UsageMetric.USD:
+            return "Budget (USD)"
+        return limit_label(self.seconds)
 
 
 @dataclass(frozen=True)
@@ -61,9 +73,10 @@ class HistoryStore:
                 CREATE TABLE IF NOT EXISTS accounts(account_key TEXT PRIMARY KEY, user_id TEXT NOT NULL, workspace_id TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS windows(id INTEGER PRIMARY KEY, account_key TEXT NOT NULL REFERENCES accounts(account_key), start_at TEXT NOT NULL, end_at TEXT NOT NULL, timezone TEXT NOT NULL, start_minutes INTEGER NOT NULL, end_minutes INTEGER NOT NULL, completed INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS observations(id INTEGER PRIMARY KEY, window_id INTEGER NOT NULL REFERENCES windows(id), account_key TEXT NOT NULL, observed_at TEXT NOT NULL, limit_text TEXT NOT NULL, used_text TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS notification_state(account_key TEXT PRIMARY KEY, armed INTEGER NOT NULL, last_state TEXT NOT NULL, window_id INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS notification_state(window_id INTEGER PRIMARY KEY, armed INTEGER NOT NULL, last_state TEXT NOT NULL);
             """
             )
+            self.connection.execute("BEGIN")
             if "metric" not in {
                 row["name"]
                 for row in self.connection.execute("PRAGMA table_info(windows)")
@@ -78,15 +91,51 @@ class HistoryStore:
                 self.connection.execute(
                     "ALTER TABLE windows ADD COLUMN usage_mode TEXT NOT NULL DEFAULT 'work'"
                 )
+            if "series_seconds" not in {
+                row["name"]
+                for row in self.connection.execute("PRAGMA table_info(windows)")
+            }:
+                self.connection.execute(
+                    "ALTER TABLE windows ADD COLUMN series_seconds INTEGER NOT NULL DEFAULT 0"
+                )
+                self.connection.execute(
+                    """
+                    UPDATE windows SET series_seconds=ROUND((julianday(end_at)-julianday(start_at))*86400)
+                    WHERE metric='plan_usage'
+                """
+                )
+            self.connection.execute(
+                "CREATE INDEX IF NOT EXISTS window_series ON windows(account_key, series_seconds, completed)"
+            )
+            self.connection.execute(
+                "CREATE INDEX IF NOT EXISTS reading_time ON observations(window_id, observed_at)"
+            )
+            if any(
+                row["name"] == "account_key" and row["pk"]
+                for row in self.connection.execute(
+                    "PRAGMA table_info(notification_state)"
+                )
+            ):
+                self.connection.execute(
+                    "ALTER TABLE notification_state RENAME TO old_notification_state"
+                )
+                self.connection.execute(
+                    "CREATE TABLE notification_state(window_id INTEGER PRIMARY KEY, armed INTEGER NOT NULL, last_state TEXT NOT NULL)"
+                )
+                self.connection.execute(
+                    "INSERT INTO notification_state SELECT window_id,armed,last_state FROM old_notification_state"
+                )
+                self.connection.execute("DROP TABLE old_notification_state")
         self._repair_split_periods(database)
 
     def _repair_split_periods(self, database: Path) -> None:
         """Rejoin adjacent periods split by timestamp jitter, preserving readings."""
-        previous: dict[str, Window] = {}
+        previous: dict[tuple[str, int], Window] = {}
         merges: list[tuple[Window, Window]] = []
         for row in self.connection.execute("SELECT * FROM windows ORDER BY id"):
             current = self._decode(row)
-            older = previous.get(current.account_key)
+            key = (current.account_key, current.seconds)
+            older = previous.get(key)
             if (
                 older is not None
                 and older.metric is current.metric
@@ -98,7 +147,7 @@ class HistoryStore:
             ):
                 merges.append((older, current))
                 current = replace(current, start=older.start, end=older.end)
-            previous[current.account_key] = current
+            previous[key] = current
         if not merges:
             return
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
@@ -117,12 +166,15 @@ class HistoryStore:
                     (current.id, older.id),
                 )
                 self.connection.execute(
-                    "UPDATE notification_state SET window_id=? WHERE window_id=?",
+                    "UPDATE OR IGNORE notification_state SET window_id=? WHERE window_id=?",
                     (current.id, older.id),
                 )
                 self.connection.execute(
                     "UPDATE windows SET start_at=?,end_at=? WHERE id=?",
                     (_iso(older.start), _iso(older.end), current.id),
+                )
+                self.connection.execute(
+                    "DELETE FROM notification_state WHERE window_id=?", (older.id,)
                 )
                 self.connection.execute("DELETE FROM windows WHERE id=?", (older.id,))
 
@@ -136,94 +188,128 @@ class HistoryStore:
         thresholds: Thresholds,
         timezone_name: str,
     ) -> CommitResult:
+        return self.commit_snapshot(
+            (observation,), schedule, thresholds, timezone_name
+        )[0]
+
+    def commit_snapshot(
+        self,
+        observations: tuple[Observation, ...],
+        schedule: Schedule,
+        thresholds: Thresholds,
+        timezone_name: str,
+    ) -> tuple[CommitResult, ...]:
         zone = ZoneInfo(timezone_name)
         with self.connection:
+            results = tuple(
+                self._record(item, schedule, thresholds, zone) for item in observations
+            )
+            # The response contains the active allowances for this workspace.
+            active = [r.window.id for r in results]
+            placeholders = ",".join("?" for _ in active)
             self.connection.execute(
-                "INSERT OR IGNORE INTO accounts(account_key,user_id,workspace_id) VALUES(?,?,?)",
+                f"UPDATE windows SET completed=1 WHERE account_key=? AND completed=0 AND id NOT IN ({placeholders})",
+                (observations[0].account_key, *active),
+            )
+            return results
+
+    def _record(
+        self,
+        observation: Observation,
+        schedule: Schedule,
+        thresholds: Thresholds,
+        zone: ZoneInfo,
+    ) -> CommitResult:
+        timezone_name = zone.key
+        self.connection.execute(
+            "INSERT OR IGNORE INTO accounts(account_key,user_id,workspace_id) VALUES(?,?,?)",
+            (
+                observation.account_key,
+                observation.user_id,
+                observation.workspace_id,
+            ),
+        )
+        seconds = limit_seconds(
+            observation.metric, observation.window_start, observation.reset_at
+        )
+        window = self._current_window(observation.account_key, seconds)
+        # A changed reset or explicit start identifies a separate period,
+        # even when it arrives before the previous period was due to end.
+        # Keep the previous dates attached to their recorded observations.
+        is_new = (
+            window is None
+            or observation.observed_at >= window.end
+            or observation.metric is not window.metric
+            or not _same_boundary(observation.reset_at, window.end)
+            or (
+                observation.window_start is not None
+                and not _same_boundary(observation.window_start, window.start)
+            )
+        )
+        if is_new:
+            if window:
+                self.connection.execute(
+                    "UPDATE windows SET completed=1 WHERE id=?", (window.id,)
+                )
+            start = observation.window_start or previous_calendar_month(
+                observation.reset_at, zone
+            )
+            cursor = self.connection.execute(
+                "INSERT INTO windows(account_key,start_at,end_at,timezone,start_minutes,end_minutes,completed,metric,usage_mode,series_seconds) VALUES(?,?,?,?,?,?,0,?,?,?)",
                 (
                     observation.account_key,
-                    observation.user_id,
-                    observation.workspace_id,
-                ),
-            )
-            window = self._current_window(observation.account_key)
-            # A changed reset or explicit start identifies a separate period,
-            # even when it arrives before the previous period was due to end.
-            # Keep the previous dates attached to their recorded observations.
-            is_new = (
-                window is None
-                or observation.observed_at >= window.end
-                or observation.metric is not window.metric
-                or not _same_boundary(observation.reset_at, window.end)
-                or (
-                    observation.window_start is not None
-                    and not _same_boundary(observation.window_start, window.start)
-                )
-            )
-            if is_new:
-                if window:
-                    self.connection.execute(
-                        "UPDATE windows SET completed=1 WHERE id=?", (window.id,)
-                    )
-                start = observation.window_start or previous_calendar_month(
-                    observation.reset_at, zone
-                )
-                cursor = self.connection.execute(
-                    "INSERT INTO windows(account_key,start_at,end_at,timezone,start_minutes,end_minutes,completed,metric,usage_mode) VALUES(?,?,?,?,?,?,0,?,?)",
-                    (
-                        observation.account_key,
-                        _iso(start),
-                        _iso(observation.reset_at),
-                        timezone_name,
-                        schedule.start_minutes,
-                        schedule.end_minutes,
-                        observation.metric.value,
-                        schedule.mode.value,
-                    ),
-                )
-                window = Window(
-                    cursor.lastrowid,
-                    observation.account_key,
-                    start,
-                    observation.reset_at,
+                    _iso(start),
+                    _iso(observation.reset_at),
                     timezone_name,
-                    schedule,
-                    observation.metric,
-                )
-            self.connection.execute(
-                "INSERT INTO observations(window_id,account_key,observed_at,limit_text,used_text) VALUES(?,?,?,?,?)",
-                (
-                    window.id,
-                    observation.account_key,
-                    _iso(observation.observed_at),
-                    str(observation.limit),
-                    str(observation.used),
+                    schedule.start_minutes,
+                    schedule.end_minutes,
+                    observation.metric.value,
+                    schedule.mode.value,
+                    seconds,
                 ),
             )
-            pacing_changed = (
-                window.schedule != schedule or window.timezone_name != timezone_name
-            )
-            if pacing_changed:
-                window = self._set_pacing(window, schedule, timezone_name)
-            evaluation = evaluate(
-                observation,
-                observation.observed_at,
-                window.start,
+            window = Window(
+                cursor.lastrowid,
+                observation.account_key,
+                start,
+                observation.reset_at,
+                timezone_name,
                 schedule,
-                thresholds,
-                zone,
+                observation.metric,
             )
-            return CommitResult(
-                window,
-                observation,
+        self.connection.execute(
+            "INSERT INTO observations(window_id,account_key,observed_at,limit_text,used_text) VALUES(?,?,?,?,?)",
+            (
+                window.id,
+                observation.account_key,
+                _iso(observation.observed_at),
+                str(observation.limit),
+                str(observation.used),
+            ),
+        )
+        pacing_changed = (
+            window.schedule != schedule or window.timezone_name != timezone_name
+        )
+        if pacing_changed:
+            window = self._set_pacing(window, schedule, timezone_name)
+        evaluation = evaluate(
+            observation,
+            observation.observed_at,
+            window.start,
+            schedule,
+            thresholds,
+            zone,
+        )
+        return CommitResult(
+            window,
+            observation,
+            evaluation,
+            self._update_notification(
+                window.id,
                 evaluation,
-                self._update_notification(
-                    observation.account_key,
-                    window.id,
-                    evaluation,
-                    is_new or pacing_changed,
-                ),
-            )
+                is_new or pacing_changed,
+            ),
+        )
 
     def update_pacing(
         self,
@@ -242,9 +328,7 @@ class HistoryStore:
                 evaluation = evaluate(
                     latest, latest.observed_at, window.start, schedule, thresholds, zone
                 )
-                self._update_notification(
-                    window.account_key, window.id, evaluation, True
-                )
+                self._update_notification(window.id, evaluation, True)
             return window
 
     def _set_pacing(
@@ -262,11 +346,20 @@ class HistoryStore:
         )
         return replace(window, schedule=schedule, timezone_name=timezone_name)
 
-    def observations(self, window_id: int) -> list[Observation]:
+    def observations(
+        self, window_id: int, start: datetime | None = None, end: datetime | None = None
+    ) -> list[Observation]:
         window = self.window(window_id)
+        bounds = ""
+        params = [window_id]
+        if start is not None and end is not None:
+            bounds = " AND o.observed_at>=? AND o.observed_at<?"
+            params.extend((_iso(start), _iso(end)))
         rows = self.connection.execute(
-            "SELECT a.user_id,a.workspace_id,o.limit_text,o.used_text,o.observed_at FROM observations o JOIN accounts a ON a.account_key=o.account_key WHERE o.window_id=? ORDER BY o.observed_at",
-            (window_id,),
+            "SELECT a.user_id,a.workspace_id,o.limit_text,o.used_text,o.observed_at FROM observations o JOIN accounts a ON a.account_key=o.account_key WHERE o.window_id=?"
+            + bounds
+            + " ORDER BY o.observed_at, o.id",
+            params,
         ).fetchall()
         return [
             Observation(
@@ -281,6 +374,29 @@ class HistoryStore:
             )
             for row in rows
         ]
+
+    def companion_periods(
+        self, window: Window
+    ) -> list[tuple[Window, list[Observation]]]:
+        """Read overlapping plan series from the same workspace, split at their resets."""
+        if window.metric is not UsageMetric.PLAN_USAGE:
+            return []
+        rows = self.connection.execute(
+            """
+            SELECT * FROM windows WHERE account_key=? AND metric='plan_usage'
+            AND series_seconds<>? AND start_at<? AND end_at>? ORDER BY start_at,id
+        """,
+            (window.account_key, window.seconds, _iso(window.end), _iso(window.start)),
+        )
+        periods = []
+        for row in rows:
+            period = self._decode(row)
+            readings = self.observations(
+                period.id, max(window.start, period.start), min(window.end, period.end)
+            )
+            if readings:
+                periods.append((period, readings))
+        return periods
 
     def windows(self, account_key: str) -> list[Window]:
         return [
@@ -305,10 +421,10 @@ class HistoryStore:
                 "DELETE FROM notification_state; DELETE FROM observations; DELETE FROM windows; DELETE FROM accounts;"
             )
 
-    def _current_window(self, account_key: str) -> Window | None:
+    def _current_window(self, account_key: str, seconds: int) -> Window | None:
         row = self.connection.execute(
-            "SELECT * FROM windows WHERE account_key=? ORDER BY id DESC LIMIT 1",
-            (account_key,),
+            "SELECT * FROM windows WHERE account_key=? AND series_seconds=? AND completed=0 ORDER BY id DESC LIMIT 1",
+            (account_key, seconds),
         ).fetchone()
         return self._decode(row) if row else None
 
@@ -327,11 +443,11 @@ class HistoryStore:
         )
 
     def _update_notification(
-        self, account_key: str, window_id: int, evaluation: Evaluation, baseline: bool
+        self, window_id: int, evaluation: Evaluation, baseline: bool
     ) -> bool:
         row = self.connection.execute(
-            "SELECT armed,last_state FROM notification_state WHERE account_key=?",
-            (account_key,),
+            "SELECT armed,last_state FROM notification_state WHERE window_id=?",
+            (window_id,),
         ).fetchone()
         critical, notify = evaluation.state is PaceState.CRITICAL, False
         if baseline or row is None:
@@ -347,8 +463,8 @@ class HistoryStore:
             elif armed and critical and row["last_state"] != PaceState.CRITICAL.value:
                 armed, notify = False, True
         self.connection.execute(
-            "INSERT INTO notification_state(account_key,armed,last_state,window_id) VALUES(?,?,?,?) ON CONFLICT(account_key) DO UPDATE SET armed=excluded.armed,last_state=excluded.last_state,window_id=excluded.window_id",
-            (account_key, int(armed), evaluation.state.value, window_id),
+            "INSERT INTO notification_state(window_id,armed,last_state) VALUES(?,?,?) ON CONFLICT(window_id) DO UPDATE SET armed=excluded.armed,last_state=excluded.last_state",
+            (window_id, int(armed), evaluation.state.value),
         )
         return notify
 

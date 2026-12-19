@@ -146,7 +146,19 @@ def _read_wsl_auth_file(distro: str | None) -> str:
     return completed.stdout
 
 
-def fetch_usage(credentials: Credentials, now: datetime | None = None) -> Observation:
+@dataclass(frozen=True)
+class UsageSnapshot:
+    plan_type: str
+    observations: tuple[Observation, ...]
+
+    @property
+    def plan_label(self) -> str:
+        if self.plan_type == "ent26" or self.plan_type.startswith("enterprise"):
+            return "Enterprise"
+        return self.plan_type.replace("_", " ").title() or "Unknown"
+
+
+def fetch_usage(credentials: Credentials, now: datetime | None = None) -> UsageSnapshot:
     observed_at = now or datetime.now(timezone.utc)
     if credentials.expires_at is None:
         raise UsageError(
@@ -195,7 +207,7 @@ def fetch_usage(credentials: Credentials, now: datetime | None = None) -> Observ
 
 def decode_usage(
     data: bytes, observed_at: datetime, credentials: Credentials
-) -> Observation:
+) -> UsageSnapshot:
     try:
         root = json.loads(data)
         if not isinstance(root, dict):
@@ -212,37 +224,33 @@ def decode_usage(
         or ""
     ).lower()
     node = _limit_node(root)
-    rate_window = _rate_window(root)
+    windows = _rate_windows(root)
     if not user_id or not account_id:
         raise UsageError("The usage response did not identify a user and workspace.")
-    if node is None and rate_window is None:
+    if node is None and not windows:
         raise UsageError(
             "The usage response did not contain a supported spending limit or rate-limit window."
         )
     try:
-        if rate_window is not None and (node is None or plan_type in RATE_WINDOW_PLANS):
-            reset_at = _timestamp(
-                _get(rate_window, "reset_at", "resets_at", "resetsAt")
-            )
-            window_seconds = _positive_decimal(
-                _get(
-                    rate_window,
-                    "limit_window_seconds",
-                    "limitWindowSeconds",
+        if windows and (node is None or plan_type in RATE_WINDOW_PLANS):
+            readings = []
+            for seconds, window in sorted(windows.items()):
+                reset = _timestamp(_get(window, "reset_at", "resets_at", "resetsAt"))
+                readings.append(
+                    Observation(
+                        user_id,
+                        account_id,
+                        Decimal(100),
+                        _decimal(_get(window, "used_percent", "usedPercent")),
+                        reset,
+                        observed_at,
+                        reset - timedelta(seconds=float(seconds)),
+                        UsageMetric.PLAN_USAGE,
+                    )
                 )
-            )
-            return Observation(
-                user_id,
-                account_id,
-                Decimal(100),
-                _decimal(_get(rate_window, "used_percent", "usedPercent")),
-                reset_at,
-                observed_at,
-                reset_at - timedelta(seconds=float(window_seconds)),
-                UsageMetric.PLAN_USAGE,
-            )
+            return UsageSnapshot(plan_type, tuple(readings))
         assert node is not None
-        return Observation(
+        allocation = Observation(
             user_id,
             account_id,
             _decimal(node.get("limit")),
@@ -251,6 +259,7 @@ def decode_usage(
             observed_at,
             metric=_limit_metric(node, plan_type),
         )
+        return UsageSnapshot(plan_type, (allocation,))
     except (ValueError, TypeError, InvalidOperation) as error:
         raise UsageError(
             "The usage response contained incomplete or invalid usage values."
@@ -274,22 +283,21 @@ def _limit_node(root: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
-def _rate_window(root: dict[str, Any]) -> dict[str, Any] | None:
+def _rate_windows(root: dict[str, Any]) -> dict[Decimal, dict[str, Any]]:
     rate_limit = root.get("rate_limit")
-    if not isinstance(rate_limit, dict):
-        return None
-    windows = [
-        node
-        for key in (
-            "primary_window",
-            "primaryWindow",
-            "secondary_window",
-            "secondaryWindow",
-        )
-        if isinstance((node := rate_limit.get(key)), dict)
-        and _window_seconds(node) is not None
-    ]
-    return max(windows, key=_window_seconds) if windows else None
+    windows = {}
+    if isinstance(rate_limit, dict):
+        for keys in (
+            ("primary_window", "primaryWindow"),
+            ("secondary_window", "secondaryWindow"),
+        ):
+            node = _get(rate_limit, *keys)
+            if (
+                isinstance(node, dict)
+                and (seconds := _window_seconds(node)) is not None
+            ):
+                windows[seconds] = node
+    return windows
 
 
 def _window_seconds(node: dict[str, Any]) -> Decimal | None:
