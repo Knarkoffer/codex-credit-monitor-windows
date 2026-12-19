@@ -4,7 +4,7 @@ import tkinter as tk
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from .domain import Observation, UsageMode, pace_guide_points
+from .domain import Observation, UsageMetric, UsageMode, limit_label, pace_guide_points
 from .forecast import forecast_points
 from .storage import Window
 
@@ -14,6 +14,7 @@ GRID = "#383d42"
 MUTED = "#9ba3ad"
 TEXT = "#e7ebf0"
 USAGE = "#2797ff"
+WEEKLY = "#ffba36"
 GUIDE = "#35d56a"
 
 
@@ -37,13 +38,22 @@ class UsageGraph(tk.Canvas):
         )
         self.window_data: Window | None = None
         self.observations: list[Observation] = []
+        self.companions: list[tuple[Window, list[Observation]]] = []
         self.bind("<Configure>", lambda _: self.draw())
 
-    def update(self, window: Window, observations: list[Observation]) -> None:
+    def update(
+        self,
+        window: Window,
+        observations: list[Observation],
+        *,
+        companions: list[tuple[Window, list[Observation]]] | None = None,
+    ) -> None:
+        self.companions = companions or []
         self.window_data, self.observations = window, observations
         self.draw()
 
     def clear(self) -> None:
+        self.companions = []
         self.window_data, self.observations = None, []
         self.draw()
 
@@ -79,7 +89,6 @@ class UsageGraph(tk.Canvas):
 
         duration = (window.end - window.start).total_seconds()
         zone = ZoneInfo(window.timezone_name)
-        actual_observations = daily_observations(observations, zone)
 
         def point(at: datetime, fraction: float) -> tuple[float, float]:
             x = left + plot_width * max(
@@ -89,6 +98,11 @@ class UsageGraph(tk.Canvas):
             return x, y
 
         self._draw_time_grid(window, point, top, plot_height)
+        if window.metric is UsageMetric.PLAN_USAGE:
+            for period, readings in [(window, observations), *self.companions]:
+                self._draw_limit(period, readings, point)
+            if self.companions:
+                return
         guide = [
             point(at, float(value / 100))
             for at, value in pace_guide_points(
@@ -103,6 +117,30 @@ class UsageGraph(tk.Canvas):
                 joinstyle="round",
             )
 
+        if window.metric is not UsageMetric.PLAN_USAGE:
+            self._draw_allocation(daily_observations(observations, zone), window, point)
+
+        projected = [
+            point(at, float(percent / 100))
+            for at, percent in forecast_points(
+                observations,
+                window.start,
+                window.schedule,
+                zone,
+                datetime.now(timezone.utc),
+            )
+        ]
+        if len(projected) > 1:
+            self.create_line(
+                *[coordinate for item in projected for coordinate in item],
+                fill=USAGE,
+                width=2,
+                dash=(2, 5),
+                joinstyle="round",
+                tags="forecast",
+            )
+
+    def _draw_allocation(self, actual_observations, window, point) -> None:
         actual = [
             point(item.observed_at, float(item.used / item.limit))
             for item in actual_observations
@@ -152,25 +190,36 @@ class UsageGraph(tk.Canvas):
                     fill=USAGE,
                 )
 
-        projected = [
-            point(at, float(percent / 100))
-            for at, percent in forecast_points(
-                observations,
-                window.start,
-                window.schedule,
-                zone,
-                datetime.now(timezone.utc),
-            )
+    def _limit_style(self, seconds: int) -> tuple[str, tuple[int, ...]]:
+        durations = {
+            self.window_data.seconds,
+            *(period.seconds for period, _ in self.companions),
+        }
+        secondary = seconds == 7 * 86400 or (
+            len(durations) > 1
+            and 7 * 86400 not in durations
+            and seconds == max(durations)
+        )
+        return (WEEKLY, (7, 4)) if secondary else (USAGE, ())
+
+    def _draw_limit(self, period, readings, point) -> None:
+        if not readings:
+            return
+        color, dash = self._limit_style(period.seconds)
+        points = [
+            point(item.observed_at, float(item.used / item.limit)) for item in readings
         ]
-        if len(projected) > 1:
+        if len(points) > 1:
             self.create_line(
-                *[coordinate for item in projected for coordinate in item],
-                fill=USAGE,
-                width=2,
-                dash=(2, 5),
-                joinstyle="round",
-                tags="forecast",
+                *[coord for xy in points for coord in xy],
+                fill=color,
+                dash=dash,
+                width=3,
+                tags="limit-history",
             )
+        x, y = points[-1]
+        marker = self.create_oval if dash else self.create_rectangle
+        marker(x - 4, y - 4, x + 4, y + 4, fill=color, outline=color, tags="limit-end")
 
     def _draw_header(self, left: int) -> None:
         self.create_text(
@@ -181,15 +230,41 @@ class UsageGraph(tk.Canvas):
             anchor="w",
             font=("Segoe UI", 9, "bold"),
         )
-        self.create_line(left, 30, left + 14, 30, fill=USAGE, width=3)
-        self.create_text(
-            left + 20,
-            30,
-            text="Usage",
-            fill=USAGE,
-            anchor="w",
-            font=("Segoe UI", 9, "bold"),
-        )
+        if self.window_data and self.window_data.metric is UsageMetric.PLAN_USAGE:
+            durations = sorted(
+                {
+                    self.window_data.seconds,
+                    *(period.seconds for period, _ in self.companions),
+                }
+            )
+            x = left
+            for seconds in durations:
+                color, dash = self._limit_style(seconds)
+                self.create_line(x, 30, x + 20, 30, fill=color, dash=dash, width=3)
+                marker = self.create_oval if dash else self.create_rectangle
+                marker(x + 7, 27, x + 13, 33, fill=color, outline=color)
+                label = self.create_text(
+                    x + 26,
+                    30,
+                    text=limit_label(seconds).removesuffix(" limit") + " used",
+                    fill=color,
+                    anchor="w",
+                    font=("Segoe UI", 9, "bold"),
+                )
+                x = self.bbox(label)[2] + 18
+            if self.companions:
+                return
+            left = x - 80
+        else:
+            self.create_line(left, 30, left + 14, 30, fill=USAGE, width=3)
+            self.create_text(
+                left + 20,
+                30,
+                text="Usage",
+                fill=USAGE,
+                anchor="w",
+                font=("Segoe UI", 9, "bold"),
+            )
         self.create_line(left + 80, 30, left + 94, 30, fill=GUIDE, width=3)
         self.create_text(
             left + 100,
@@ -235,15 +310,17 @@ class UsageGraph(tk.Canvas):
     ) -> None:
         duration = window.end - window.start
         zone = ZoneInfo(window.timezone_name)
-        for index in range(5):
-            at = window.start + duration * index / 4
+        short = duration.total_seconds() <= 86400
+        intervals = 5 if short else 4
+        for index in range(intervals + 1):
+            at = window.start + duration * index / intervals
             x, _ = point(at, 0)
             self.create_line(x, top, x, top + plot_height, fill=GRID, dash=(3, 5))
             self.create_text(
                 x,
                 top + plot_height + 12,
-                text=at.astimezone(zone).strftime("%d %b"),
+                text=at.astimezone(zone).strftime("%H:%M" if short else "%d %b"),
                 fill=MUTED,
-                anchor="n",
+                anchor="ne" if index == intervals else "n",
                 font=("Segoe UI", 9),
             )

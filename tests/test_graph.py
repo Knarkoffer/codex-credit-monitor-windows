@@ -5,7 +5,12 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 from zoneinfo import ZoneInfo
 
-from codex_credit_monitor_windows.domain import Observation, Schedule, UsageMode
+from codex_credit_monitor_windows.domain import (
+    Observation,
+    Schedule,
+    UsageMetric,
+    UsageMode,
+)
 from codex_credit_monitor_windows.graph import USAGE, UsageGraph, daily_observations
 from codex_credit_monitor_windows.storage import Window
 
@@ -40,6 +45,9 @@ class GraphWindowTests(TestCase):
         self.start = datetime(2025, 1, 8, tzinfo=UTC)
         self.end = self.start + timedelta(days=7)
         self.graph = Mock(spec=UsageGraph)
+        self.graph._draw_allocation.side_effect = (
+            lambda *args: UsageGraph._draw_allocation(self.graph, *args)
+        )
         self.graph.winfo_width.return_value = 520
         self.graph.winfo_height.return_value = 300
         self.graph.window_data = Window(
@@ -76,19 +84,29 @@ class GraphWindowTests(TestCase):
         for actual, value in zip(lines[0].args, expected):
             self.assertAlmostEqual(actual, value)
 
-    def test_history_uses_each_readings_own_credit_limit(self):
-        self.graph.observations = [
-            replace(observation(self.start, "2300"), limit=Decimal(10000)),
-            replace(
-                observation(self.start + timedelta(days=3), "100"), limit=Decimal(400)
-            ),
-        ]
+    def test_history_uses_each_readings_own_credit_or_budget_limit(self):
+        for metric in (UsageMetric.CREDITS, UsageMetric.USD):
+            with self.subTest(metric=metric):
+                self.graph.create_line.reset_mock()
+                self.graph.window_data = replace(self.graph.window_data, metric=metric)
+                self.graph.observations = [
+                    replace(
+                        observation(self.start, "2300"),
+                        limit=Decimal(10000),
+                        metric=metric,
+                    ),
+                    replace(
+                        observation(self.start + timedelta(days=3), "100"),
+                        limit=Decimal(400),
+                        metric=metric,
+                    ),
+                ]
 
-        UsageGraph.draw(self.graph)
+                UsageGraph.draw(self.graph)
 
-        (line,) = self.usage_lines()
-        self.assertAlmostEqual(line.args[1], 42 + 224 * (1 - 0.23))
-        self.assertAlmostEqual(line.args[3], 42 + 224 * (1 - 0.25))
+                (line,) = self.usage_lines()
+                self.assertAlmostEqual(line.args[1], 42 + 224 * (1 - 0.23))
+                self.assertAlmostEqual(line.args[3], 42 + 224 * (1 - 0.25))
 
     def test_history_is_solid_from_period_start_including_long_gaps(self):
         self.graph.observations = [

@@ -87,6 +87,23 @@ class Observation:
         return f"{len(self.user_id)}:{self.user_id}|{len(self.workspace_id)}:{self.workspace_id}"
 
 
+def limit_seconds(metric: UsageMetric, start: datetime | None, end: datetime) -> int:
+    if metric is UsageMetric.PLAN_USAGE and start is not None:
+        return round((end - start).total_seconds())
+    return 0
+
+
+def limit_label(seconds: int) -> str:
+    if seconds == 0:
+        return "Credit allocation"
+    if seconds == 7 * 86400:
+        return "Weekly limit"
+    for unit, size in (("day", 86400), ("hour", 3600), ("minute", 60)):
+        if seconds % size == 0:
+            return f"{seconds // size}-{unit} limit"
+    return f"{seconds}-second limit"
+
+
 @dataclass(frozen=True)
 class Evaluation:
     state: PaceState

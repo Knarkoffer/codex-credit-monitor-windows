@@ -118,15 +118,26 @@ updates the current period's pace and graph immediately, keeps your saved
 working hours and usage history, and applies to future periods. Completed
 periods retain their saved mode. Switching itself does not send an alert.
 
-The monitor checks the plan on each refresh. It uses the plan in the usage
-response first and falls back to the Codex login. The Personal and Work
-settings only control pacing.
+The monitor displays **Usage mode** alongside **Plan**. On each refresh, it
+checks the plan in the usage response, then the Codex login. If neither
+identifies the plan, it displays **Unknown**. Personal and Work control pacing.
 
-- Personal subscriptions such as Plus and Pro show **Plan usage** as a
-  percentage of the longest available rate-limit window, usually a week.
-- Enterprise `ent26` accounts with an individual spending limit show **Budget
-  used (USD)** and **Budget left (USD)**.
-- Credit allocations show **Credits spent** and **Credits left**.
+When a plan such as Plus or Pro reports both five-hour and weekly limits,
+the summary shows each percentage used and its local reset time. For example,
+30% left appears as 70% used. The graph shows five-hour usage in solid blue
+with a square marker and weekly usage in dashed amber with a round marker.
+Each line starts at its first reading, ends at its latest reading and starts
+again after a reset. Existing weekly readings remain available after upgrading.
+Five-hour history starts with the first refresh that records it.
+
+**Pace reference** selects the allowance used for the pace status, tray icon,
+expiry estimate and alerts. The shorter limit is selected initially. Use
+**Usage window** to inspect a current or earlier period for that limit. Both
+lines use the selected period's time axis.
+
+Enterprise `ent26` accounts with an individual spending limit show **Budget
+used (USD)** and **Budget left (USD)**. Credit allocations show **Credits
+spent** and **Credits left**. Both include the reset time.
 
 An explicit USD or credit unit on the individual limit takes precedence over
 the plan. The monitor never converts amounts between credits and dollars.
@@ -191,8 +202,9 @@ estimates when readings are at least 30 minutes old. The row also stays hidden
 when there is insufficient history, no measured increase, an already exhausted
 allowance, or an ended period. Predictions never extend beyond the next reset.
 
-The graph shows the same estimate as a blue dotted **Forecast** line extending
-from the latest reading to 100% usage or the reset, whichever comes first.
+When viewing a single allowance, the graph shows the same estimate as a blue
+dotted **Forecast** line extending from the latest reading to 100% usage or
+the reset, whichever comes first.
 Reduced usage makes this line shallower; no measured usage in the selected
 history makes it horizontal.
 In Work mode, it stays flat through nights and weekends. The graph uses the

@@ -3,6 +3,21 @@
 Entries use the date of the application version change. Version history before
 0.2.0 was reconstructed from repository history without rewriting Git history.
 
+## 1.2.0 - 2026-12-19
+
+Added by: Knarkoffer
+
+### Added
+
+- Show the active Codex plan alongside the Personal or Work usage mode.
+- Track five-hour and weekly usage with separate reset times and history
+  lines. Select which limit drives pace, forecasts and alerts.
+
+### Changed
+
+- Keep the summary and work-hour fields in fixed positions across modes.
+  Credit allocations and USD budgets use the same summary layout.
+
 ## 1.1.0 - 2026-12-15
 
 Added by: Knarkoffer

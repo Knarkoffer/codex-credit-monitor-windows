@@ -34,6 +34,7 @@ from .tray import TrayController, create_icon_image
 from .usage import (
     CredentialsUnavailableError,
     UsageError,
+    UsageSnapshot,
     fetch_usage,
     read_credentials,
 )
@@ -279,17 +280,21 @@ class MonitorApplication:
             image=icon_image,
         )
         self.result: CommitResult | None = None
+        self.results: dict[str, CommitResult] = {}
+        self.plan = tk.StringVar(value="—")
+        self.mode = tk.StringVar(value=self.settings.schedule.mode.value.title())
+        self.reference_choice = tk.StringVar()
         self.last_error: str | None = None
         self.refreshing = False
         self.refresh_pending = False
         self.refresh_timer: str | None = None
         self.refresh_results: queue.SimpleQueue[
-            tuple[Observation | None, UsageError | str | None]
+            tuple[UsageSnapshot | None, UsageError | str | None]
         ] = queue.SimpleQueue()
         self.selected_window: int | None = None
         self.values: dict[str, tk.StringVar] = {
             key: tk.StringVar(value="—")
-            for key in ("spent", "left", "working", "pace", "reset", "updated")
+            for key in ("spent", "left", "working", "pace", "updated")
         }
         self.labels = {
             "spent": tk.StringVar(value="Usage"),
@@ -374,15 +379,28 @@ class MonitorApplication:
         details = ttk.Frame(outer, padding=(0, 12, 0, 4))
         details.grid(row=1, column=0, sticky="ew")
         details.columnconfigure(1, weight=1)
+        identity = ttk.Frame(details)
+        identity.grid(row=0, column=0, columnspan=2, sticky="ew", pady=2)
+        identity.columnconfigure(1, weight=1)
+        ttk.Label(identity, text="Usage mode", foreground="#555555").grid(
+            row=0, column=0
+        )
+        ttk.Label(identity, textvariable=self.mode).grid(
+            row=0, column=1, sticky="w", padx=12
+        )
+        ttk.Label(identity, text="Plan", foreground="#555555").grid(
+            row=0, column=2, padx=12
+        )
+        ttk.Label(identity, textvariable=self.plan).grid(row=0, column=3)
         for row, (key, label) in enumerate(
             (
                 ("spent", self.labels["spent"]),
                 ("left", self.labels["left"]),
                 ("working", self.labels["working"]),
                 ("pace", "Pace difference"),
-                ("reset", "Reset"),
                 ("updated", "Updated"),
-            )
+            ),
+            start=1,
         ):
             label_options = (
                 {"textvariable": label}
@@ -405,6 +423,9 @@ class MonitorApplication:
             self.forecast_row, textvariable=self.forecast, foreground="#b00020"
         ).grid(row=0, column=1, sticky="e")
         self.forecast_tooltip = _HoverTooltip(self.forecast_row)
+        details.rowconfigure(
+            6, minsize=self.forecast_row.grid_slaves()[0].winfo_reqheight() + 4
+        )
         self.forecast_row.grid_remove()
         ttk.Label(
             outer, textvariable=self.message, wraplength=570, foreground="#9b3f00"
@@ -413,13 +434,21 @@ class MonitorApplication:
         selector.grid(row=3, column=0, sticky="ew", pady=(0, 6))
         selector.grid_remove()
         selector.columnconfigure(1, weight=1)
+        ttk.Label(selector, text="Pace reference").grid(
+            row=0, column=0, sticky="w", padx=(0, 10), pady=(0, 4)
+        )
+        self.reference_box = ttk.Combobox(
+            selector, textvariable=self.reference_choice, state="readonly"
+        )
+        self.reference_box.grid(row=0, column=1, sticky="ew", pady=(0, 4))
+        self.reference_box.bind("<<ComboboxSelected>>", self._reference_changed)
         ttk.Label(selector, text="Usage window").grid(
-            row=0, column=0, sticky="w", padx=(0, 10)
+            row=1, column=0, sticky="w", padx=(0, 10)
         )
         self.window_box = ttk.Combobox(
             selector, state="readonly", textvariable=self.window_choice
         )
-        self.window_box.grid(row=0, column=1, sticky="ew")
+        self.window_box.grid(row=1, column=1, sticky="ew")
         self.window_box.bind("<<ComboboxSelected>>", self._window_changed)
         self.graph = UsageGraph(outer)
         self.graph.grid(row=4, column=0, sticky="nsew")
@@ -529,18 +558,36 @@ class MonitorApplication:
         if not self.closing:
             self.root.after(100, self._poll_refresh_results)
 
-    def _commit_observation(self, observation: Observation) -> None:
+    def _commit_observation(self, snapshot: UsageSnapshot) -> None:
         try:
-            follow_current = (
-                self.result is None or self.selected_window == self.result.window.id
-            )
-            self.result = self.store.commit(
-                observation,
+            previous = self.result
+            readings = self.store.commit_snapshot(
+                snapshot.observations,
                 self.settings.schedule,
                 self.settings.thresholds,
                 _timezone_name(self.settings.timezone_name),
             )
-            if follow_current:
+            self.results = {r.window.label: r for r in readings}
+            same_account = (
+                previous
+                and previous.window.account_key == readings[0].window.account_key
+            )
+            self.result = (
+                self.results.get(previous.window.label, readings[0])
+                if same_account
+                else readings[0]
+            )
+            self.plan.set(snapshot.plan_label)
+            self.reference_choice.set(self.result.window.label)
+            self.reference_box.configure(
+                values=tuple(self.results),
+                state="readonly" if len(readings) > 1 else "disabled",
+            )
+            if (
+                not same_account
+                or self.selected_window == previous.window.id
+                or previous.window.label != self.result.window.label
+            ):
                 self.selected_window = self.result.window.id
             self.last_error = None
             self._reload_windows()
@@ -595,10 +642,11 @@ class MonitorApplication:
         )
 
     def _refresh_display(self) -> None:
+        self.mode.set(self.settings.schedule.mode.value.title())
         self.labels["working"].set(
-            "Calendar time (Personal)"
+            "Calendar time"
             if self.settings.schedule.mode is UsageMode.PERSONAL
-            else "Working time (Work)"
+            else "Working time"
         )
         evaluation = self._current_evaluation()
         if self.result is None or evaluation is None:
@@ -649,11 +697,25 @@ class MonitorApplication:
                 else pace_status
             )
         )
+
+        def reset_text(reading: CommitResult) -> str:
+            return _format_in_timezone(
+                reading.observation.reset_at,
+                reading.window.timezone_name,
+                "%d %b, %H:%M",
+            )
+
         if observation.metric is UsageMetric.PLAN_USAGE:
-            self.labels["spent"].set("Plan usage")
-            self.labels["left"].set("Usage remaining")
-            self.values["spent"].set(f"{_decimal(spent)}% used")
-            self.values["left"].set(f"{_decimal(evaluation.actual_remaining_percent)}%")
+            for key, reading in zip(("spent", "left"), self.results.values()):
+                self.labels[key].set(reading.window.label)
+                self.values[key].set(
+                    f"{_decimal(reading.observation.used)}% used · resets {reset_text(reading)}"
+                )
+            if len(self.results) == 1:
+                self.labels["left"].set("Usage remaining")
+                self.values["left"].set(
+                    f"{_decimal(evaluation.actual_remaining_percent)}%"
+                )
         else:
             usd = observation.metric is UsageMetric.USD
             amount = _usd if usd else _decimal
@@ -663,7 +725,7 @@ class MonitorApplication:
                 f"{amount(observation.used)} of {amount(observation.limit)} ({_decimal(spent)}%)"
             )
             self.values["left"].set(
-                f"{amount(observation.limit - observation.used)} ({_decimal(evaluation.actual_remaining_percent)}%)"
+                f"{amount(observation.limit - observation.used)} ({_decimal(evaluation.actual_remaining_percent)}%) · resets {reset_text(self.result)}"
             )
         self.values["working"].set(
             f"{_decimal(Decimal(100) - remaining_time)}% passed"
@@ -676,9 +738,6 @@ class MonitorApplication:
             else "Unavailable"
         )
         timezone_name = self.result.window.timezone_name
-        self.values["reset"].set(
-            _format_in_timezone(observation.reset_at, timezone_name, "%d %b %Y, %H:%M")
-        )
         self.values["updated"].set(
             _format_in_timezone(
                 observation.observed_at, timezone_name, "%d %b %Y, %H:%M"
@@ -713,12 +772,23 @@ class MonitorApplication:
         self.forecast_tooltip.set_text("")
         self.forecast_row.grid_remove()
 
+    def _reference_changed(self, _event=None) -> None:
+        self.result = self.results[self.reference_choice.get()]
+        self.selected_window = self.result.window.id
+        self._reload_windows()
+        self._refresh_display()
+
     def _reload_windows(self) -> None:
         assert self.result is not None
         selected = self.selected_window
         choices: list[str] = []
         self.window_labels = {}
         for window in self.store.windows(self.result.observation.account_key):
+            if window.seconds != self.result.window.seconds:
+                continue
+            date_format = (
+                "%d %b %Y, %H:%M" if 0 < window.seconds <= 86400 else "%d %b %Y"
+            )
             prefix = "Current · " if window.id == self.result.window.id else ""
             unit = {
                 UsageMetric.PLAN_USAGE: "Plan usage",
@@ -727,11 +797,13 @@ class MonitorApplication:
             }[window.metric]
             label = (
                 prefix
-                + _format_in_timezone(window.start, window.timezone_name, "%d %b %Y")
+                + _format_in_timezone(window.start, window.timezone_name, date_format)
                 + " – "
-                + _format_in_timezone(window.end, window.timezone_name, "%d %b %Y")
+                + _format_in_timezone(window.end, window.timezone_name, date_format)
                 + f" · {unit}"
             )
+            if label in self.window_labels:
+                label += f" (#{window.id})"
             choices.append(label)
             self.window_labels[label] = window.id
         self.window_box["values"] = choices
@@ -750,8 +822,11 @@ class MonitorApplication:
     def _load_window(self, window_id: int) -> None:
         self.selected_window = window_id
         try:
+            window = self.store.window(window_id)
             self.graph.update(
-                self.store.window(window_id), self.store.observations(window_id)
+                window,
+                self.store.observations(window_id),
+                companions=self.store.companion_periods(window),
             )
         except KeyError:
             self.graph.clear()
@@ -764,6 +839,9 @@ class MonitorApplication:
         ):
             self.store.delete_all()
             self.result = None
+            self.results.clear()
+            self.plan.set("—")
+            self.reference_choice.set("")
             self.selected_window = None
             self.graph.clear()
             self.window_box["values"] = []
@@ -774,13 +852,16 @@ class MonitorApplication:
         self.settings_store.save(settings)
         self.settings = settings
         if self.result is not None:
-            window = self.store.update_pacing(
-                self.result.window.id,
-                settings.schedule,
-                settings.thresholds,
-                _timezone_name(settings.timezone_name),
-            )
-            self.result = replace(self.result, window=window, notify=False)
+            reference = self.result.window.label
+            for label, reading in self.results.items():
+                window = self.store.update_pacing(
+                    reading.window.id,
+                    settings.schedule,
+                    settings.thresholds,
+                    _timezone_name(settings.timezone_name),
+                )
+                self.results[label] = replace(reading, window=window, notify=False)
+            self.result = self.results[reference]
             self._reload_windows()
         self._refresh_display()
 
@@ -945,7 +1026,7 @@ class MonitorApplication:
                 else "Pace uses your working hours, Monday through Friday."
             )
             for widget in work_widgets:
-                widget.grid_remove() if personal else widget.grid()
+                widget.state(["disabled"] if personal else ["!disabled"])
 
         mode_box.bind("<<ComboboxSelected>>", update_mode)
         update_mode()
