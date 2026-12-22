@@ -3,6 +3,20 @@
 Entries use the date of the application version change. Version history before
 0.2.0 was reconstructed from repository history without rewriting Git history.
 
+## 1.3.1 - 2026-12-22
+
+Added by: Knarkoffer
+
+### Changed
+
+- Show five-hour usage and its forecast in amber and weekly usage and its
+  forecast in blue.
+
+### Fixed
+
+- Use solid lines for recorded five-hour and weekly usage and dotted lines
+  for forecasts in both the graph and its legend.
+
 ## 1.3.0 - 2026-12-22
 
 Added by: Knarkoffer

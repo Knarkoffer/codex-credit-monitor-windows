@@ -14,8 +14,10 @@ GRID = "#383d42"
 MUTED = "#9ba3ad"
 TEXT = "#e7ebf0"
 USAGE = "#2797ff"
-WEEKLY = "#ffba36"
+FIVE_HOUR = "#ffba36"
+WEEKLY = USAGE
 GUIDE = "#35d56a"
+FORECAST_DASH = (2, 5)
 
 
 def daily_observations(
@@ -125,8 +127,8 @@ class UsageGraph(tk.Canvas):
         now = datetime.now(timezone.utc)
         for period, readings in series:
             if plan:
-                color, dash = self._limit_style(period.seconds)
-                self._draw_limit(period, readings, point, color, dash)
+                color = self._limit_color(period.seconds)
+                self._draw_limit(period, readings, point, color)
             else:
                 color = USAGE
                 self._draw_allocation(daily_observations(readings, zone), period, point)
@@ -146,7 +148,7 @@ class UsageGraph(tk.Canvas):
                     *[coordinate for item in projected for coordinate in item],
                     fill=color,
                     width=2,
-                    dash=(2, 5),
+                    dash=FORECAST_DASH,
                     joinstyle="round",
                     tags="forecast",
                 )
@@ -201,7 +203,7 @@ class UsageGraph(tk.Canvas):
                     fill=USAGE,
                 )
 
-    def _limit_style(self, seconds: int) -> tuple[str, tuple[int, ...]]:
+    def _limit_color(self, seconds: int) -> str:
         durations = {
             self.window_data.seconds,
             *(period.seconds for period, _ in self.companions),
@@ -211,9 +213,9 @@ class UsageGraph(tk.Canvas):
             and 7 * 86400 not in durations
             and seconds == max(durations)
         )
-        return (WEEKLY, (7, 4)) if secondary else (USAGE, ())
+        return WEEKLY if secondary else FIVE_HOUR
 
-    def _draw_limit(self, period, readings, point, color, dash) -> None:
+    def _draw_limit(self, period, readings, point, color) -> None:
         if not readings:
             return
         points = [
@@ -224,13 +226,13 @@ class UsageGraph(tk.Canvas):
             self.create_line(
                 *[coord for xy in points for coord in xy],
                 fill=color,
-                dash=dash,
                 width=3,
                 tags="limit-history",
             )
         x, y = points[-1]
-        marker = self.create_oval if dash else self.create_rectangle
-        marker(x - 4, y - 4, x + 4, y + 4, fill=color, outline=color, tags="limit-end")
+        self.create_oval(
+            x - 4, y - 4, x + 4, y + 4, fill=color, outline=color, tags="limit-end"
+        )
 
     def _draw_header(self, left: int, right: int) -> int:
         """Return the plot's top edge after fitting the legend to the canvas."""
@@ -253,11 +255,12 @@ class UsageGraph(tk.Canvas):
             )
             x = left
             for seconds in durations:
-                color, dash = self._limit_style(seconds)
+                color = self._limit_color(seconds)
                 forecast_colors.append(color)
-                self.create_line(x, 30, x + 20, 30, fill=color, dash=dash, width=3)
-                marker = self.create_oval if dash else self.create_rectangle
-                marker(x + 7, 27, x + 13, 33, fill=color, outline=color)
+                self.create_line(
+                    x, 30, x + 20, 30, fill=color, width=3, tags="limit-legend"
+                )
+                self.create_oval(x + 7, 27, x + 13, 33, fill=color, outline=color)
                 label = self.create_text(
                     x + 26,
                     30,
@@ -305,7 +308,7 @@ class UsageGraph(tk.Canvas):
                 y,
                 fill=color,
                 width=2,
-                dash=(2, 5),
+                dash=FORECAST_DASH,
                 tags="pace-legend",
             )
         label = self.create_text(

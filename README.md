@@ -126,13 +126,14 @@ identifies the plan, it displays **Unknown**. Personal and Work control pacing.
 
 When a plan such as Plus or Pro reports both five-hour and weekly limits,
 the summary shows each percentage used and its local reset time. For example,
-30% left appears as 70% used. The graph shows five-hour usage in solid blue
-with a square marker and weekly usage in dashed amber with a round marker.
+30% left appears as 70% used. Amber shows five-hour usage and blue shows
+weekly usage. Each solid line ends at a dot marking the latest reading.
+A dotted line in the same color shows the forecast.
 
 The horizontal axis shows the percentage of each limit's own period that
 has elapsed. The vertical axis shows the percentage used. For example, halfway
-through a five-hour period and a quarter of the way through a week, the blue
-marker sits at 50% across the graph and the amber marker at 25%. Each line
+through a five-hour period and a quarter of the way through a week, the amber
+marker sits at 50% across the graph and the blue marker at 25%. Each line
 starts at its first reading and resets independently. The green diagonal
 shows even consumption over calendar time. Above it, usage is ahead of that
 pace. Below it, usage is behind.
@@ -211,8 +212,8 @@ when there is insufficient history, no measured increase, an already exhausted
 allowance, or an ended period. Predictions never extend beyond the next reset.
 
 Each dotted forecast extends from its latest reading to 100% usage or its
-own reset, whichever comes first. The five-hour forecast is blue and the
-weekly forecast is amber. A new period needs two readings before its
+own reset, whichever comes first. The five-hour forecast is amber and the
+weekly forecast is blue. A new period needs two readings before its
 forecast can appear. The other limit's forecast can continue across that reset.
 
 Reduced usage makes the forecast shallower. No measured increase makes it

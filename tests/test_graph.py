@@ -12,6 +12,7 @@ from codex_credit_monitor_windows.domain import (
     UsageMode,
 )
 from codex_credit_monitor_windows.graph import (
+    FIVE_HOUR,
     GUIDE,
     USAGE,
     WEEKLY,
@@ -243,6 +244,36 @@ class GraphWindowTests(TestCase):
             graph.update(*selected, companions=[companion])
         return graph
 
+    def test_both_limits_use_solid_history_and_dotted_forecasts_in_plot_and_legend(
+        self,
+    ):
+        short = self.plan_series(5, timedelta(hours=2), "20")
+        weekly = self.plan_series(168, timedelta(hours=60), "78")
+        graph = self.draw_plan(short, weekly)
+        labels = {
+            call.kwargs["text"]: call.kwargs["fill"]
+            for call in graph.create_text.call_args_list
+        }
+        self.assertEqual(labels["5-hour used"], "#ffba36")
+        self.assertEqual(labels["Weekly used"], "#2797ff")
+        for color in (FIVE_HOUR, WEEKLY):
+            with self.subTest(color=color):
+                lines = {
+                    call.kwargs.get("tags"): call.kwargs.get("dash")
+                    for call in graph.create_line.call_args_list
+                    if call.kwargs.get("fill") == color
+                }
+                self.assertIsNone(lines["limit-legend"])
+                self.assertIsNone(lines["limit-history"])
+                self.assertEqual(lines["pace-legend"], (2, 5))
+                self.assertEqual(lines["forecast"], (2, 5))
+                markers = [
+                    call
+                    for call in graph.create_oval.call_args_list
+                    if call.kwargs.get("fill") == color
+                ]
+                self.assertEqual(len(markers), 2)
+
     def test_limits_use_their_own_elapsed_percentages_and_forecasts(self):
         short = self.plan_series(5, timedelta(hours=2, minutes=51), "29")
         weekly = self.plan_series(168, timedelta(hours=20, minutes=15), "12")
@@ -257,7 +288,7 @@ class GraphWindowTests(TestCase):
                 self.assertEqual(len(histories), 2)
                 self.assertEqual(len(forecasts), 2)
                 for color, elapsed, used in [
-                    (USAGE, 171 / 300, 0.29),
+                    (FIVE_HOUR, 171 / 300, 0.29),
                     (WEEKLY, 20.25 / 168, 0.12),
                 ]:
                     (history,) = [c for c in histories if c.kwargs["fill"] == color]
