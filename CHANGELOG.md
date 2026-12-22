@@ -3,6 +3,22 @@
 Entries use the date of the application version change. Version history before
 0.2.0 was reconstructed from repository history without rewriting Git history.
 
+## 1.3.0 - 2026-12-22
+
+Added by: Knarkoffer
+
+### Changed
+
+- Compare five-hour and weekly usage by percentage of each period elapsed.
+  Each limit shows its own history and forecast and resets independently.
+- Show both five-hour and weekly usage in the tray tooltip regardless of
+  the selected pace reference.
+
+### Fixed
+
+- Restore the green pace guide and dotted forecasts when both limits are
+  visible. Keep earlier weekly readings visible after a five-hour reset.
+
 ## 1.2.0 - 2026-12-19
 
 Added by: Knarkoffer

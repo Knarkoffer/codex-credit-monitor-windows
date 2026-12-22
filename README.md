@@ -54,8 +54,10 @@ to run, allow it only when you obtained this folder from a source you trust.
 
 Minimizing the monitor hides its window and leaves a tray icon in the Windows
 notification area near the clock. Double-click the icon or choose **Open** from
-its menu to restore the window. Its tooltip shows the current period's rounded
-utilization percentage. Choose **Quit** from the tray menu, the app's Quit
+its menu to restore the window. Hover over the icon to see rounded usage.
+When both limits are available, `5% D / 76% W` means 5% of the five-hour
+limit and 76% of the weekly limit used. A single allowance shows one
+percentage. Choose **Quit** from the tray menu, the app's Quit
 button, or the window's close button to stop the monitor.
 
 The first time it is minimized during each run, the monitor shows a notification
@@ -126,14 +128,20 @@ When a plan such as Plus or Pro reports both five-hour and weekly limits,
 the summary shows each percentage used and its local reset time. For example,
 30% left appears as 70% used. The graph shows five-hour usage in solid blue
 with a square marker and weekly usage in dashed amber with a round marker.
-Each line starts at its first reading, ends at its latest reading and starts
-again after a reset. Existing weekly readings remain available after upgrading.
-Five-hour history starts with the first refresh that records it.
 
-**Pace reference** selects the allowance used for the pace status, tray icon,
+The horizontal axis shows the percentage of each limit's own period that
+has elapsed. The vertical axis shows the percentage used. For example, halfway
+through a five-hour period and a quarter of the way through a week, the blue
+marker sits at 50% across the graph and the amber marker at 25%. Each line
+starts at its first reading and resets independently. The green diagonal
+shows even consumption over calendar time. Above it, usage is ahead of that
+pace. Below it, usage is behind.
+
+**Pace reference** selects the allowance used for the pace status,
 expiry estimate and alerts. The shorter limit is selected initially. Use
-**Usage window** to inspect a current or earlier period for that limit. Both
-lines use the selected period's time axis.
+**Usage window** to inspect a current or earlier period for that limit.
+Switching between current limits keeps the same graph. For an earlier
+period, the graph shows both limits as of that period's last refresh.
 
 Enterprise `ent26` accounts with an individual spending limit show **Budget
 used (USD)** and **Budget left (USD)**. Credit allocations show **Credits
@@ -202,13 +210,16 @@ estimates when readings are at least 30 minutes old. The row also stays hidden
 when there is insufficient history, no measured increase, an already exhausted
 allowance, or an ended period. Predictions never extend beyond the next reset.
 
-When viewing a single allowance, the graph shows the same estimate as a blue
-dotted **Forecast** line extending from the latest reading to 100% usage or
-the reset, whichever comes first.
-Reduced usage makes this line shallower; no measured usage in the selected
-history makes it horizontal.
-In Work mode, it stays flat through nights and weekends. The graph uses the
-same active-day history as the expiry row. Forecasts are hidden
+Each dotted forecast extends from its latest reading to 100% usage or its
+own reset, whichever comes first. The five-hour forecast is blue and the
+weekly forecast is amber. A new period needs two readings before its
+forecast can appear. The other limit's forecast can continue across that reset.
+
+Reduced usage makes the forecast shallower. No measured increase makes it
+horizontal. In Work mode, forecasts stay flat through nights and weekends.
+The pace status uses working hours even though the diagonal on a plan graph
+shows even calendar usage. The graph uses the same active-day history as
+the expiry row. Forecasts are hidden
 for stale data, insufficient history, exhausted allowances, and ended periods.
 
 ## Your data

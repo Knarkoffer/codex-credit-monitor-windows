@@ -337,6 +337,45 @@ class PaceStatusTests(TestCase):
         app.results = {"reference": app.result}
         return app
 
+    def test_tray_shows_five_hour_then_weekly_usage_for_either_reference(self):
+        app = self._display()
+        app.settings = Settings()
+        app.store.observations.return_value = []
+        now = datetime.now(timezone.utc)
+        start = now - timedelta(hours=1)
+        app.results = {}
+        for ident, duration, used in (
+            (1, timedelta(days=7), 76),
+            (2, timedelta(hours=5), 5),
+        ):
+            end = start + duration
+            window = Window(
+                ident,
+                "account",
+                start,
+                end,
+                "UTC",
+                app.settings.schedule,
+                UsageMetric.PLAN_USAGE,
+            )
+            reading = Observation(
+                "u",
+                "w",
+                Decimal(100),
+                Decimal(used),
+                end,
+                now,
+                start,
+                UsageMetric.PLAN_USAGE,
+            )
+            app.results[window.label] = Mock(window=window, observation=reading)
+
+        for reference in app.results.values():
+            app.result = reference
+            app.tray.reset_mock()
+            app._refresh_display()
+            app.tray.set_utilization.assert_called_once_with(Decimal(5), Decimal(76))
+
     def test_labels_values_and_forecast_follow_each_reading_in_the_same_mode(self):
         app = self._display()
         app.settings = Settings(schedule=Schedule(mode=UsageMode.WORK))
@@ -885,6 +924,7 @@ class WindowSelectionTests(TestCase):
             app._commit_observation(UsageSnapshot("plus", (short, weekly)))
             self.assertIsNone(app.last_error)
             self.assertEqual(app.result.observation, short)
+            first_short_id = app.selected_window
             app.reference_choice.get.return_value = "Weekly limit"
             app._reference_changed()
             weekly_id = app.selected_window
@@ -902,7 +942,20 @@ class WindowSelectionTests(TestCase):
             self.assertEqual(app.result.observation, latest)
             self.assertEqual(app.graph.update.call_args.args[1], [weekly, latest])
             periods = app.graph.update.call_args.kwargs["companions"]
-            self.assertEqual([items for _, items in periods], [[short], [next_short]])
+            self.assertEqual([items for _, items in periods], [[next_short]])
+
+            # Switching the reference must not truncate earlier weekly history.
+            app.reference_choice.get.return_value = "5-hour limit"
+            app._reference_changed()
+            self.assertEqual(app.graph.update.call_args.args[1], [next_short])
+            periods = app.graph.update.call_args.kwargs["companions"]
+            self.assertEqual([items for _, items in periods], [[weekly, latest]])
+
+            # A historical selection should not include future weekly readings.
+            app._load_window(first_short_id)
+            self.assertEqual(app.graph.update.call_args.args[1], [short])
+            periods = app.graph.update.call_args.kwargs["companions"]
+            self.assertEqual([items for _, items in periods], [[weekly]])
 
             budget = replace(latest, metric=UsageMetric.USD, window_start=None)
             app._commit_observation(UsageSnapshot("ent26", (budget,)))

@@ -24,6 +24,7 @@ from .domain import (
     UsageMetric,
     UsageMode,
     evaluate,
+    limit_label,
 )
 from .forecast import STALE_SECONDS, ForecastState, UsageForecast, estimate_usage
 from .graph import UsageGraph
@@ -666,7 +667,14 @@ class MonitorApplication:
         self.window_selector.grid()
         observation = self.result.observation
         spent = observation.used / observation.limit * Decimal(100)
-        self.tray.set_utilization(spent)
+        five_hour = self.results.get(limit_label(5 * 3600))
+        weekly = self.results.get(limit_label(7 * 86400))
+        if five_hour and weekly:
+            self.tray.set_utilization(
+                five_hour.observation.used, weekly.observation.used
+            )
+        else:
+            self.tray.set_utilization(spent)
         remaining_time = evaluation.remaining_time_percent
         now = datetime.now(timezone.utc)
         stale = now >= observation.observed_at + timedelta(seconds=STALE_SECONDS)
