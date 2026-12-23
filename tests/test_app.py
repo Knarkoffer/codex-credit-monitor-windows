@@ -337,17 +337,17 @@ class PaceStatusTests(TestCase):
         app.results = {"reference": app.result}
         return app
 
-    def test_tray_shows_five_hour_then_weekly_usage_for_either_reference(self):
+    def test_weekly_pace_and_dual_tray_usage_for_either_graph_limit(self):
         app = self._display()
-        app.settings = Settings()
+        app.settings = Settings(schedule=Schedule(mode=UsageMode.PERSONAL))
         app.store.observations.return_value = []
         now = datetime.now(timezone.utc)
-        start = now - timedelta(hours=1)
         app.results = {}
-        for ident, duration, used in (
-            (1, timedelta(days=7), 76),
-            (2, timedelta(hours=5), 5),
+        for ident, duration, elapsed, used in (
+            (1, timedelta(days=7), timedelta(hours=88), 96),
+            (2, timedelta(hours=5), timedelta(hours=3), 5),
         ):
+            start = now - elapsed
             end = start + duration
             window = Window(
                 ident,
@@ -373,8 +373,13 @@ class PaceStatusTests(TestCase):
         for reference in app.results.values():
             app.result = reference
             app.tray.reset_mock()
+            app.store.reset_mock()
             app._refresh_display()
-            app.tray.set_utilization.assert_called_once_with(Decimal(5), Decimal(76))
+            app.tray.set_utilization.assert_called_once_with(Decimal(5), Decimal(96))
+            app.status.set.assert_called_with("Critically ahead  ⚠️")
+            app.labels["working"].set.assert_called_with("Calendar time (weekly limit)")
+            app.values["working"].set.assert_called_with("52.4% passed")
+            app.store.observations.assert_called_once_with(1)
 
     def test_labels_values_and_forecast_follow_each_reading_in_the_same_mode(self):
         app = self._display()

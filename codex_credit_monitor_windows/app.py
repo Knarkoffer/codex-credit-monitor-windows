@@ -435,7 +435,7 @@ class MonitorApplication:
         selector.grid(row=3, column=0, sticky="ew", pady=(0, 6))
         selector.grid_remove()
         selector.columnconfigure(1, weight=1)
-        ttk.Label(selector, text="Pace reference").grid(
+        ttk.Label(selector, text="Graph limit").grid(
             row=0, column=0, sticky="w", padx=(0, 10), pady=(0, 4)
         )
         self.reference_box = ttk.Combobox(
@@ -592,7 +592,7 @@ class MonitorApplication:
                 self.selected_window = self.result.window.id
             self.last_error = None
             self._reload_windows()
-            if self.result.notify and self.settings.notifications_enabled:
+            if self._pace_reading().notify and self.settings.notifications_enabled:
                 self._notify_critical()
         except Exception:
             self.last_error = (
@@ -626,31 +626,35 @@ class MonitorApplication:
         self.graph.draw()
         self.root.after(60_000, self._minute_tick)
 
-    def _current_evaluation(self) -> Evaluation | None:
-        if self.result is None:
-            return None
-        fresh_until = self.result.observation.observed_at + timedelta(
-            seconds=STALE_SECONDS
-        )
+    def _pace_reading(self) -> CommitResult:
+        assert self.result is not None
+        if len(self.results) > 1:
+            return max(
+                self.results.values(), key=lambda reading: reading.window.seconds
+            )
+        return self.result
+
+    def _current_evaluation(self, reading: CommitResult) -> Evaluation:
+        fresh_until = reading.observation.observed_at + timedelta(seconds=STALE_SECONDS)
         at = min(datetime.now(timezone.utc), fresh_until)
         return evaluate(
-            self.result.observation,
+            reading.observation,
             at,
-            self.result.window.start,
+            reading.window.start,
             self.settings.schedule,
             self.settings.thresholds,
-            ZoneInfo(self.result.window.timezone_name),
+            ZoneInfo(reading.window.timezone_name),
         )
 
     def _refresh_display(self) -> None:
         self.mode.set(self.settings.schedule.mode.value.title())
-        self.labels["working"].set(
+        time_label = (
             "Calendar time"
             if self.settings.schedule.mode is UsageMode.PERSONAL
             else "Working time"
         )
-        evaluation = self._current_evaluation()
-        if self.result is None or evaluation is None:
+        if self.result is None:
+            self.labels["working"].set(time_label)
             self.labels["spent"].set("Usage")
             self.labels["left"].set("Remaining")
             for value in self.values.values():
@@ -665,7 +669,13 @@ class MonitorApplication:
             self._hide_forecast()
             return
         self.window_selector.grid()
-        observation = self.result.observation
+        pace_reading = self._pace_reading()
+        evaluation = self._current_evaluation(pace_reading)
+        window = pace_reading.window
+        if len(self.results) > 1:
+            time_label = f"{time_label} ({window.label.lower()})"
+        self.labels["working"].set(time_label)
+        observation = pace_reading.observation
         spent = observation.used / observation.limit * Decimal(100)
         five_hour = self.results.get(limit_label(5 * 3600))
         weekly = self.results.get(limit_label(7 * 86400))
@@ -679,7 +689,6 @@ class MonitorApplication:
         now = datetime.now(timezone.utc)
         stale = now >= observation.observed_at + timedelta(seconds=STALE_SECONDS)
         period_ended = now >= observation.reset_at
-        window = self.result.window
         forecast = estimate_usage(
             self.store.observations(window.id),
             window.start,
@@ -733,7 +742,7 @@ class MonitorApplication:
                 f"{amount(observation.used)} of {amount(observation.limit)} ({_decimal(spent)}%)"
             )
             self.values["left"].set(
-                f"{amount(observation.limit - observation.used)} ({_decimal(evaluation.actual_remaining_percent)}%) · resets {reset_text(self.result)}"
+                f"{amount(observation.limit - observation.used)} ({_decimal(evaluation.actual_remaining_percent)}%) · resets {reset_text(pace_reading)}"
             )
         self.values["working"].set(
             f"{_decimal(Decimal(100) - remaining_time)}% passed"
@@ -745,7 +754,7 @@ class MonitorApplication:
             if evaluation.guide_remaining_percent is not None
             else "Unavailable"
         )
-        timezone_name = self.result.window.timezone_name
+        timezone_name = window.timezone_name
         self.values["updated"].set(
             _format_in_timezone(
                 observation.observed_at, timezone_name, "%d %b %Y, %H:%M"

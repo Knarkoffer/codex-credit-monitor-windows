@@ -3,6 +3,15 @@
 Entries use the date of the application version change. Version history before
 0.2.0 was reconstructed from repository history without rewriting Git history.
 
+## 1.3.2 - 2026-12-23
+
+Added by: Knarkoffer
+
+### Fixed
+
+- Use the longest available limit for usage pace, the expiry forecast, and
+  alerts. The graph limit selector controls which usage windows can be browsed.
+
 ## 1.3.1 - 2026-12-22
 
 Added by: Knarkoffer

@@ -138,9 +138,11 @@ starts at its first reading and resets independently. The green diagonal
 shows even consumption over calendar time. Above it, usage is ahead of that
 pace. Below it, usage is behind.
 
-**Pace reference** selects the allowance used for the pace status,
-expiry estimate and alerts. The shorter limit is selected initially. Use
-**Usage window** to inspect a current or earlier period for that limit.
+Usage pace, the expiry forecast, and alerts follow the longest available limit.
+For five-hour and weekly limits, they follow the weekly limit.
+**Graph limit** chooses which limit's periods are listed in **Usage window**.
+The shorter limit is selected initially. Use **Usage window** to inspect a
+current or earlier period for that limit.
 Switching between current limits keeps the same graph. For an earlier
 period, the graph shows both limits as of that period's last refresh.
 
