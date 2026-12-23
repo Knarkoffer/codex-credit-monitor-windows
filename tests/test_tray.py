@@ -124,3 +124,13 @@ class TrayControllerTests(TestCase):
             with self.subTest(percentage=percentage):
                 self.tray.set_utilization(percentage)
                 self.assertEqual(self.backend.icon.title, expected)
+
+    def test_tooltip_shows_both_limits_until_only_one_is_available(self):
+        self.tray.set_utilization(Decimal("4.5"), Decimal("75.5"))
+        self.assertEqual(self.backend.icon.title, "Codex Credit Monitor (5% D / 76% W)")
+
+        self.tray.set_utilization(Decimal("8"), Decimal("0"))
+        self.assertEqual(self.backend.icon.title, "Codex Credit Monitor (8% D / 0% W)")
+
+        self.tray.set_utilization(Decimal("8"))
+        self.assertEqual(self.backend.icon.title, "Codex Credit Monitor (8%)")

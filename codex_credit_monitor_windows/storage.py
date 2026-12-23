@@ -378,24 +378,34 @@ class HistoryStore:
     def companion_periods(
         self, window: Window
     ) -> list[tuple[Window, list[Observation]]]:
-        """Read overlapping plan series from the same workspace, split at their resets."""
+        """Pair limits from the selected period's last refresh, as of that refresh."""
         if window.metric is not UsageMetric.PLAN_USAGE:
             return []
+        at = self.connection.execute(
+            """SELECT MAX(observed_at) FROM observations
+               WHERE window_id=? AND observed_at>=? AND observed_at<?""",
+            (window.id, _iso(window.start), _iso(window.end)),
+        ).fetchone()[0]
+        if at is None:
+            return []
+        # All limits from a single response have the same observation time.
+        # A week may span many five-hour windows, but only one belongs here.
         rows = self.connection.execute(
             """
-            SELECT * FROM windows WHERE account_key=? AND metric='plan_usage'
-            AND series_seconds<>? AND start_at<? AND end_at>? ORDER BY start_at,id
-        """,
-            (window.account_key, window.seconds, _iso(window.end), _iso(window.start)),
+            SELECT w.* FROM windows w
+            WHERE w.account_key=? AND w.metric='plan_usage' AND w.series_seconds<>?
+              AND w.start_at<=? AND w.end_at>?
+              AND EXISTS (SELECT 1 FROM observations o
+                          WHERE o.window_id=w.id AND o.observed_at=?)
+            ORDER BY w.series_seconds
+            """,
+            (window.account_key, window.seconds, at, at, at),
         )
+        end = _datetime(at) + timedelta(microseconds=1)
         periods = []
         for row in rows:
             period = self._decode(row)
-            readings = self.observations(
-                period.id, max(window.start, period.start), min(window.end, period.end)
-            )
-            if readings:
-                periods.append((period, readings))
+            periods.append((period, self.observations(period.id, period.start, end)))
         return periods
 
     def windows(self, account_key: str) -> list[Window]:

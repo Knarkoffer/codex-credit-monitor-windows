@@ -71,9 +71,16 @@ class TrayController:
             # on backends that do not provide them.
             pass
 
-    def set_utilization(self, percentage: Decimal) -> None:
-        rounded = percentage.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
-        self._icon.title = f"{APPLICATION_NAME} ({rounded}%)"
+    def set_utilization(
+        self, percentage: Decimal, weekly_percentage: Decimal | None = None
+    ) -> None:
+        def rounded(value: Decimal) -> str:
+            return f"{value.quantize(Decimal('1'), rounding=ROUND_HALF_UP)}%"
+
+        usage = rounded(percentage)
+        if weekly_percentage is not None:
+            usage = f"{usage} D / {rounded(weekly_percentage)} W"
+        self._icon.title = f"{APPLICATION_NAME} ({usage})"
 
     def _open(self, _icon: Any, _item: Any) -> None:
         self.hide()

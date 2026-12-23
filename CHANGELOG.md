@@ -3,6 +3,45 @@
 Entries use the date of the application version change. Version history before
 0.2.0 was reconstructed from repository history without rewriting Git history.
 
+## 1.3.2 - 2026-12-23
+
+Added by: Knarkoffer
+
+### Fixed
+
+- Use the longest available limit for usage pace, the expiry forecast, and
+  alerts. The graph limit selector controls which usage windows can be browsed.
+
+## 1.3.1 - 2026-12-22
+
+Added by: Knarkoffer
+
+### Changed
+
+- Show five-hour usage and its forecast in amber and weekly usage and its
+  forecast in blue.
+
+### Fixed
+
+- Use solid lines for recorded five-hour and weekly usage and dotted lines
+  for forecasts in both the graph and its legend.
+
+## 1.3.0 - 2026-12-22
+
+Added by: Knarkoffer
+
+### Changed
+
+- Compare five-hour and weekly usage by percentage of each period elapsed.
+  Each limit shows its own history and forecast and resets independently.
+- Show both five-hour and weekly usage in the tray tooltip regardless of
+  the selected pace reference.
+
+### Fixed
+
+- Restore the green pace guide and dotted forecasts when both limits are
+  visible. Keep earlier weekly readings visible after a five-hour reset.
+
 ## 1.2.0 - 2026-12-19
 
 Added by: Knarkoffer
